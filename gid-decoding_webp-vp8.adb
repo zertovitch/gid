@@ -1,3 +1,5 @@
+--  Implementation of the WebP image format by Claude Sonnet 5.6 medium, 24-Dec-2026.
+
 with GID.Decoding_WebP.VP8_Tables;
 
 with Ada.Finalization,

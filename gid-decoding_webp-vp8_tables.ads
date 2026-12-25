@@ -1,3 +1,5 @@
+--  Implementation of the WebP image format by Claude Sonnet 5.6 medium, 24-Dec-2026.
+
 --  Constant tables of the VP8 format (RFC 6386).
 --  Extracted by script from libwebp (BSD license, Copyright Google Inc.).
 

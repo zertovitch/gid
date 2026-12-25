@@ -1,3 +1,5 @@
+--  Implementation of the WebP image format by Claude Sonnet 5.6 medium, 24-Dec-2026.
+
 --  WebP image format, RFC 9649.
 --  Still images are decoded: lossless (VP8L), or lossy (VP8, see the child
 --  package) with an optional alpha channel.

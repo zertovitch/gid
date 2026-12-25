@@ -226,8 +226,8 @@ package GID is
   --  Information about this package - e.g. for an "about" box  --
   ----------------------------------------------------------------
 
-  version   : constant String := "014";
-  reference : constant String := "21-Mar-2026";
+  version   : constant String := "015, preview 1";
+  reference : constant String := "25-Dec-2026";
   --  Hopefully the latest version can be acquired from one of those URLs:
   web       : constant String := "http://gen-img-dec.sf.net/";
   web2      : constant String := "https://sourceforge.net/projects/gen-img-dec/";
