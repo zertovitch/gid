@@ -32,7 +32,8 @@ with GID.Headers,
      GID.Decoding_QOI,
      GID.Decoding_PNG,
      GID.Decoding_PNM,
-     GID.Decoding_TGA;
+     GID.Decoding_TGA,
+     GID.Decoding_WebP;
 
 with Ada.Unchecked_Deallocation;
 
@@ -142,6 +143,9 @@ package body GID is
     procedure QOI_Load is
       new Decoding_QOI.Load (Primary_Color_Range, Set_X_Y, Put_Pixel, Feedback);
 
+    procedure WebP_Load is
+      new Decoding_WebP.Load (Primary_Color_Range, Set_X_Y, Put_Pixel, Feedback);
+
     procedure TGA_Load is
       new Decoding_TGA.Load (Primary_Color_Range, Set_X_Y, Put_Pixel, Feedback);
 
@@ -156,6 +160,7 @@ package body GID is
       when PNG =>        PNG_Load (image, next_frame);
       when PNM =>        PNM_Load (image);
       when QOI =>        QOI_Load (image);
+      when RIFF =>       WebP_Load (image);
       when TGA =>        TGA_Load (image);
       when others =>     raise known_but_unsupported_image_format;
     end case;

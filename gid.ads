@@ -374,6 +374,13 @@ private
 
   type Endianess_Type is (little, big);  --  For TIFF images
 
+  type WebP_Stuff_Type is record
+    lossy        : Boolean := False;
+    alpha_first  : Boolean := False;  --  Stream is at the data of the ALPH chunk
+    chunk_size   : U32 := 0;          --  Size of the ALPH or VP8 chunk
+    frame_header : Byte_Array (1 .. 10);  --  VP8 frame header, if already read
+  end record;
+
   type Image_Descriptor is new Ada.Finalization.Controlled with record
     format              : Image_Format_Type;
     detailed_format     : Bounded_255.Bounded_String;  --  For humans only!
@@ -394,6 +401,7 @@ private
     first_byte          : U8;
     next_frame          : Ada.Calendar.Day_Duration;
     PNG_stuff           : PNG_Stuff_Type;
+    WebP_stuff          : WebP_Stuff_Type;
   end record;
 
   overriding procedure Adjust (Object : in out Image_Descriptor);

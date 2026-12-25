@@ -672,9 +672,104 @@ package body GID.Headers is
   -----------------
 
   procedure Load_RIFF_Header (image : in out Image_Descriptor) is
+    subtype Tag is String (1 .. 4);
+    size, packed, ignored_size : U32;
+    id : Tag;
+    b, flags : U8;
+    extended : Boolean := False;  --  A VP8X chunk was found
+    canvas : Byte_Array (1 .. 6);
+
+    procedure Skip (count : U32) is
+    begin
+      for i in 1 .. count loop
+        U8'Read (image.stream, b);
+      end loop;
+    end Skip;
+
+    function U24 (a : Byte_Array) return Positive_32 is
+      (Positive_32 (U32 (a (a'First)) + 256 * U32 (a (a'First + 1)) +
+       65536 * U32 (a (a'First + 2)) + 1));
+
   begin
-    raise known_but_unsupported_image_format
-      with "RIFF (for WebP) not yet supported";
+    image.WebP_stuff := (frame_header => (others => 0), others => <>);
+    image.transparency := False;
+    Read_any_endian (image.stream, ignored_size, little);  --  RIFF size
+    String'Read (image.stream, id);
+    if id /= "WEBP" then
+      raise known_but_unsupported_image_format with "RIFF file which is not WebP";
+    end if;
+    loop
+      String'Read (image.stream, id);
+      Read_any_endian (image.stream, size, little);
+      if id = "VP8L" or id = "VP8 " or id = "ALPH" then
+        exit;
+      elsif id = "ANIM" or id = "ANMF" then
+        raise unsupported_image_subformat with "WebP: animation not yet supported";
+      elsif id = "VP8X" then
+        if size < 10 then
+          raise error_in_image_data with "WebP: VP8X chunk too short";
+        end if;
+        U8'Read (image.stream, flags);
+        if (flags and 2) /= 0 then
+          raise unsupported_image_subformat with "WebP: animation not yet supported";
+        end if;
+        Skip (3);
+        Byte_Array'Read (image.stream, canvas);
+        image.width := U24 (canvas (1 .. 3));
+        image.height := U24 (canvas (4 .. 6));
+        extended := True;
+        Skip (size - 10);
+        Skip (size and 1);
+      else
+        Skip (size);
+        Skip (size and 1);  --  Chunks are padded to an even size
+      end if;
+    end loop;
+
+    if id = "VP8L" then
+      U8'Read (image.stream, b);
+      if b /= 16#2F# then
+        raise error_in_image_data with "WebP: wrong VP8L signature";
+      end if;
+      Read_any_endian (image.stream, packed, little);
+      if Shift_Right (packed, 29) /= 0 then
+        raise unsupported_image_subformat with "WebP: unknown VP8L version";
+      end if;
+      image.width  := Positive_32 ((packed and 16#3FFF#) + 1);
+      image.height := Positive_32 ((Shift_Right (packed, 14) and 16#3FFF#) + 1);
+      image.transparency := (Shift_Right (packed, 28) and 1) = 1;
+      image.detailed_format := Bounded_255.To_Bounded_String ("WebP, lossless");
+    else
+      image.WebP_stuff.lossy := True;
+      image.WebP_stuff.chunk_size := size;
+      image.detailed_format := Bounded_255.To_Bounded_String ("WebP, lossy");
+      if id = "ALPH" then
+        if not extended then
+          raise error_in_image_data with "WebP: ALPH chunk without VP8X";
+        end if;
+        image.WebP_stuff.alpha_first := True;
+        image.transparency := True;
+      else
+        Byte_Array'Read (image.stream, image.WebP_stuff.frame_header);
+        declare
+          h : Byte_Array renames image.WebP_stuff.frame_header;
+          w16 : constant Natural := Natural (h (7)) + 256 * Natural (h (8) and 16#3F#);
+          h16 : constant Natural := Natural (h (9)) + 256 * Natural (h (10) and 16#3F#);
+        begin
+          if h (4) /= 16#9D# or h (5) /= 16#01# or h (6) /= 16#2A# or
+            w16 = 0 or h16 = 0
+          then
+            raise error_in_image_data with "WebP: wrong VP8 frame header";
+          end if;
+          if not extended then
+            image.width := Positive_32 (w16);
+            image.height := Positive_32 (h16);
+          end if;
+        end;
+      end if;
+    end if;
+    image.bits_per_pixel := (if image.transparency then 32 else 24);
+    Buffering.Attach_Stream (image.buffer, image.stream);
   end Load_RIFF_Header;
 
   ------------------------
