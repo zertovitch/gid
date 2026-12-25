@@ -202,6 +202,7 @@ package GID is
   ---------------------------------------------------------------------
   --  Information about frame-to-frame handling in animations.       --
   --  Currently, it's APNG-only, so we use directly the APNG types.  --
+  --  NB: WebP animation frames are delivered fully composed.        --
   ---------------------------------------------------------------------
 
   package PNG_Defs is
@@ -374,11 +375,25 @@ private
 
   type Endianess_Type is (little, big);  --  For TIFF images
 
+  type WebP_Pixels is array (Natural range <>) of U32;  --  16#AARRGGBB#
+  type p_WebP_Pixels is access WebP_Pixels;
+
+  type WebP_Rectangle is record
+    x, y, width, height : Natural := 0;
+  end record;
+
   type WebP_Stuff_Type is record
     lossy        : Boolean := False;
     alpha_first  : Boolean := False;  --  Stream is at the data of the ALPH chunk
     chunk_size   : U32 := 0;          --  Size of the ALPH or VP8 chunk
     frame_header : Byte_Array (1 .. 10);  --  VP8 frame header, if already read
+    --  Animation:
+    animated       : Boolean := False;
+    frame_pending  : Boolean := False;  --  Stream is at the data of an ANMF chunk
+    riff_remaining : U32 := 0;          --  Bytes of the RIFF file not yet read
+    canvas         : p_WebP_Pixels;     --  Composed image, kept between frames
+    disposed       : WebP_Rectangle;    --  Area to be cleared before next frame
+    previous_key   : Boolean := False;  --  Previous frame didn't depend on others
   end record;
 
   type Image_Descriptor is new Ada.Finalization.Controlled with record

@@ -673,7 +673,7 @@ package body GID.Headers is
 
   procedure Load_RIFF_Header (image : in out Image_Descriptor) is
     subtype Tag is String (1 .. 4);
-    size, packed, ignored_size : U32;
+    size, packed, riff_size : U32;
     id : Tag;
     b, flags : U8;
     extended : Boolean := False;  --  A VP8X chunk was found
@@ -686,6 +686,13 @@ package body GID.Headers is
       end loop;
     end Skip;
 
+    --  Keep track of the bytes left in the RIFF file
+    procedure Consume (count : U32) is
+    begin
+      image.WebP_stuff.riff_remaining :=
+        image.WebP_stuff.riff_remaining - U32'Min (count, image.WebP_stuff.riff_remaining);
+    end Consume;
+
     function U24 (a : Byte_Array) return Positive_32 is
       (Positive_32 (U32 (a (a'First)) + 256 * U32 (a (a'First + 1)) +
        65536 * U32 (a (a'First + 2)) + 1));
@@ -693,26 +700,36 @@ package body GID.Headers is
   begin
     image.WebP_stuff := (frame_header => (others => 0), others => <>);
     image.transparency := False;
-    Read_any_endian (image.stream, ignored_size, little);  --  RIFF size
+    Read_any_endian (image.stream, riff_size, little);
     String'Read (image.stream, id);
     if id /= "WEBP" then
       raise known_but_unsupported_image_format with "RIFF file which is not WebP";
     end if;
+    image.WebP_stuff.riff_remaining := riff_size;
+    Consume (4);  --  "WEBP"
     loop
       String'Read (image.stream, id);
       Read_any_endian (image.stream, size, little);
-      if id = "VP8L" or id = "VP8 " or id = "ALPH" then
-        exit;
-      elsif id = "ANIM" or id = "ANMF" then
-        raise unsupported_image_subformat with "WebP: animation not yet supported";
-      elsif id = "VP8X" then
+      Consume (8);
+      if image.WebP_stuff.animated then
+        exit when id = "ANMF";
+        if id = "VP8L" or id = "VP8 " or id = "ALPH" then
+          raise error_in_image_data with "WebP: image data outside of animation frames";
+        end if;
+      else
+        exit when id = "VP8L" or id = "VP8 " or id = "ALPH";
+        if id = "ANMF" then
+          raise error_in_image_data with "WebP: unexpected animation frame";
+        end if;
+      end if;
+      if id = "VP8X" then
         if size < 10 then
           raise error_in_image_data with "WebP: VP8X chunk too short";
         end if;
         U8'Read (image.stream, flags);
-        if (flags and 2) /= 0 then
-          raise unsupported_image_subformat with "WebP: animation not yet supported";
-        end if;
+        image.WebP_stuff.animated := (flags and 2) /= 0;
+        Consume (size);
+        Consume (size and 1);
         Skip (3);
         Byte_Array'Read (image.stream, canvas);
         image.width := U24 (canvas (1 .. 3));
@@ -721,12 +738,30 @@ package body GID.Headers is
         Skip (size - 10);
         Skip (size and 1);
       else
+        Consume (size);
+        Consume (size and 1);
         Skip (size);
         Skip (size and 1);  --  Chunks are padded to an even size
       end if;
     end loop;
 
-    if id = "VP8L" then
+    if image.WebP_stuff.animated then
+      if image.width > 2**28 / image.height then
+        raise unsupported_image_subformat with "WebP: animation canvas too large";
+      end if;
+      image.WebP_stuff.chunk_size := size;
+      image.WebP_stuff.frame_pending := True;
+      --  Areas not covered by frames are transparent
+      image.transparency := True;
+      image.detailed_format := Bounded_255.To_Bounded_String ("WebP, animated");
+      image.PNG_stuff :=  --  Frames are delivered fully composed
+        (frame_width  => image.width,
+         frame_height => image.height,
+         x_offset     => 0,
+         y_offset     => 0,
+         dispose_op   => PNG_Defs.APNG_DISPOSE_OP_NONE,
+         blend_op     => PNG_Defs.APNG_BLEND_OP_SOURCE);
+    elsif id = "VP8L" then
       U8'Read (image.stream, b);
       if b /= 16#2F# then
         raise error_in_image_data with "WebP: wrong VP8L signature";

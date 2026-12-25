@@ -50,8 +50,12 @@ package body GID is
       new Ada.Unchecked_Deallocation
         (JPEG_Defs.VLC_Table,
          JPEG_Defs.p_VLC_Table);
+    procedure Dispose is
+      new Ada.Unchecked_Deallocation (WebP_Pixels, p_WebP_Pixels);
   begin
     --  Deterministic garbage collection of heap allocated objects.
+    --  -> WebP animation canvas
+    Dispose (Object.WebP_stuff.canvas);
     --  -> Palette
     Dispose (Object.palette);
     --  -> JPEG tables
@@ -160,7 +164,7 @@ package body GID is
       when PNG =>        PNG_Load (image, next_frame);
       when PNM =>        PNM_Load (image);
       when QOI =>        QOI_Load (image);
-      when RIFF =>       WebP_Load (image);
+      when RIFF =>       WebP_Load (image, next_frame);
       when TGA =>        TGA_Load (image);
       when others =>     raise known_but_unsupported_image_format;
     end case;
@@ -251,6 +255,9 @@ package body GID is
   overriding procedure Adjust (Object : in out Image_Descriptor) is
     use JPEG_Defs;
   begin
+    if Object.WebP_stuff.canvas /= null then
+      Object.WebP_stuff.canvas := new WebP_Pixels'(Object.WebP_stuff.canvas.all);
+    end if;
     --  Clone heap allocated objects, if any.
     --  -> Palette
     if Object.palette /= null then

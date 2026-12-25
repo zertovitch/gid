@@ -824,15 +824,236 @@ package body GID.Decoding_WebP is
     end if;
   end Decode_Lossy;
 
+  ---------------
+  -- Animation --
+  ---------------
+
+  procedure Decode_Frame (image : in out Image_Descriptor; duration : out Natural) is
+    canvas_width  : constant Positive := Positive (image.width);
+    canvas_height : constant Positive := Positive (image.height);
+    data : Byte_Holder;
+    frame : Holder;
+    area : WebP_Rectangle;
+    size : U32 := image.WebP_stuff.chunk_size;
+    flags, b : U8;
+    pos, first, last, alpha_first, alpha_last : Natural := 0;
+    has_alpha, key : Boolean := False;
+    id : String (1 .. 4);
+
+    procedure Consume (count : U32) is
+    begin
+      image.WebP_stuff.riff_remaining :=
+        image.WebP_stuff.riff_remaining - U32'Min (count, image.WebP_stuff.riff_remaining);
+    end Consume;
+
+    function U24 (at_pos : Positive) return Natural is
+      (Natural (data.p (at_pos)) + 256 * Natural (data.p (at_pos + 1)) +
+       65536 * Natural (data.p (at_pos + 2)));
+
+    procedure Next_Byte (byte : out U8; available : out Boolean) is
+    begin
+      available := pos <= last;
+      byte := 0;
+      if available then
+        byte := data.p (pos);
+        pos := pos + 1;
+      end if;
+    end Next_Byte;
+
+    --  Find the data of the frame: optional "ALPH", then "VP8 " or "VP8L"
+    procedure Find_Sub_Chunks is
+      sub_size : U32;
+    begin
+      pos := 17;
+      loop
+        Check (data.p'Last - pos >= 7, "animation frame without image data");
+        for i in id'Range loop
+          id (i) := Character'Val (data.p (pos + i - 1));
+        end loop;
+        sub_size :=
+          U32 (U24 (pos + 4)) or Shift_Left (U32 (data.p (pos + 7)), 24);
+        pos := pos + 8;
+        Check (sub_size <= U32 (data.p'Last - pos + 1), "wrong chunk size in a frame");
+        first := pos;
+        last := pos + Natural (sub_size) - 1;
+        exit when id = "VP8 " or id = "VP8L";
+        if id = "ALPH" then
+          alpha_first := first;
+          alpha_last := last;
+        end if;
+        pos := last + 1 + Natural (sub_size and 1);
+      end loop;
+    end Find_Sub_Chunks;
+
+    procedure Decode_Lossless is
+      packed : U32;
+    begin
+      Check (last - first >= 4 and then data.p (first) = 16#2F#, "wrong VP8L signature");
+      packed :=
+        U32 (U24 (first + 1)) or Shift_Left (U32 (data.p (first + 4)), 24);
+      Check
+        (Natural (packed and 16#3FFF#) + 1 = area.width and
+         Natural (Shift_Right (packed, 14) and 16#3FFF#) + 1 = area.height and
+         Shift_Right (packed, 29) = 0,
+         "frame dimensions differ");
+      has_alpha := (Shift_Right (packed, 28) and 1) = 1;
+      pos := first + 5;
+      Decode_VP8L (area.width, area.height, Next_Byte'Access, frame);
+    end Decode_Lossless;
+
+    procedure Decode_VP8_Frame is
+    begin
+      Check
+        (last - first >= 9 and then
+         (Natural (data.p (first + 6)) + 256 * Natural (data.p (first + 7) and 16#3F#)
+            = area.width and
+          Natural (data.p (first + 8)) + 256 * Natural (data.p (first + 9) and 16#3F#)
+            = area.height),
+         "frame dimensions differ");
+      frame.p := new Pixel_Array (0 .. area.width * area.height - 1);
+      VP8.Decode (data.p (first .. last), area.width, area.height, frame.p);
+      if alpha_first > 0 then
+        has_alpha := True;
+        Apply_Alpha (data.p (alpha_first .. alpha_last), area.width, area.height, frame.p);
+      end if;
+    end Decode_VP8_Frame;
+
+    --  Non-premultiplied "over" operator, with libwebp's rounding
+    function Over (source, destination : U32) return U32 is
+      source_a : constant U32 := Shift_Right (source, 24);
+      factor, blend_a, scale, result : U32;
+      function Channel_Blend (shift : Natural) return U32 is
+        (Shift_Left
+          (Shift_Right
+            (((Shift_Right (source, shift) and 255) * source_a +
+              (Shift_Right (destination, shift) and 255) * factor) * scale, 24),
+           shift));
+    begin
+      if source_a = 0 then
+        return destination;
+      end if;
+      factor := Shift_Right (Shift_Right (destination, 24) * (256 - source_a), 8);
+      blend_a := source_a + factor;
+      scale := 2**24 / blend_a;
+      result := Shift_Left (blend_a, 24);
+      return result or Channel_Blend (0) or Channel_Blend (8) or Channel_Blend (16);
+    end Over;
+
+    --  Draw the decoded frame onto the canvas
+    procedure Compose (blend : Boolean) is
+      canvas : Pixel_Array renames image.WebP_stuff.canvas.all;
+      old : constant WebP_Rectangle := image.WebP_stuff.disposed;
+      whole : constant Boolean :=
+        area.width = canvas_width and area.height = canvas_height;
+      cx, cy, k : Natural;
+      p : U32;
+    begin
+      --  A "key frame" doesn't depend on the previous canvas
+      key :=
+        ((not has_alpha or not blend) and whole) or
+        (image.WebP_stuff.previous_key and old.width > 0) or
+        (old.width = canvas_width and old.height = canvas_height);
+      if key then
+        canvas := (others => 0);
+      else
+        for y in old.y .. old.y + old.height - 1 loop
+          canvas (y * canvas_width + old.x .. y * canvas_width + old.x + old.width - 1) :=
+            (others => 0);
+        end loop;
+      end if;
+      for y in 0 .. area.height - 1 loop
+        cy := area.y + y;
+        for x in 0 .. area.width - 1 loop
+          cx := area.x + x;
+          k := cy * canvas_width + cx;
+          p := frame.p (y * area.width + x);
+          if blend and not key and Shift_Right (p, 24) /= 255
+            --  Freshly cleared pixels are not blended with
+            and not (cx >= old.x and cx < old.x + old.width and
+                     cy >= old.y and cy < old.y + old.height)
+          then
+            p := Over (p, canvas (k));
+          end if;
+          canvas (k) := p;
+        end loop;
+      end loop;
+    end Compose;
+
+  begin
+    --  Read the whole ANMF chunk
+    Check (size > 16, "animation frame too short");
+    Read_Chunk (image, size, data);
+    Consume (size);
+    if size mod 2 = 1 and image.WebP_stuff.riff_remaining > 0 then
+      Buffering.Get_Byte (image.buffer, b);
+      Consume (1);
+    end if;
+    area :=
+      (x      => 2 * U24 (1),
+       y      => 2 * U24 (4),
+       width  => U24 (7) + 1,
+       height => U24 (10) + 1);
+    duration := U24 (13);
+    flags := data.p (16);
+    Check
+      (area.width <= canvas_width and then area.x <= canvas_width - area.width and then
+       area.height <= canvas_height and then area.y <= canvas_height - area.height,
+       "frame outside of the canvas");
+    Find_Sub_Chunks;
+    if id = "VP8L" then
+      Decode_Lossless;
+    else
+      Decode_VP8_Frame;
+    end if;
+    if image.WebP_stuff.canvas = null then
+      image.WebP_stuff.canvas :=
+        new Pixel_Array'(0 .. canvas_width * canvas_height - 1 => 0);
+      image.WebP_stuff.disposed := (0, 0, canvas_width, canvas_height);
+    end if;
+    Compose (blend => (flags and 2) = 0);
+    image.WebP_stuff.previous_key := key;
+    image.WebP_stuff.disposed := (if (flags and 1) = 0 then (0, 0, 0, 0) else area);
+    --  Look for the next frame
+    image.WebP_stuff.frame_pending := False;
+    while image.WebP_stuff.riff_remaining >= 8 loop
+      for c of id loop
+        Buffering.Get_Byte (image.buffer, b);
+        c := Character'Val (b);
+      end loop;
+      size := 0;
+      for k in 0 .. 3 loop
+        Buffering.Get_Byte (image.buffer, b);
+        size := size or Shift_Left (U32 (b), 8 * k);
+      end loop;
+      Consume (8);
+      if id = "ANMF" then
+        image.WebP_stuff.chunk_size := size;
+        image.WebP_stuff.frame_pending := True;
+        exit;
+      end if;
+      --  Skip metadata and unknown chunks
+      Check (size <= 2**28, "chunk too large");
+      for k in 1 .. size + (size and 1) loop
+        exit when image.WebP_stuff.riff_remaining = 0;
+        Buffering.Get_Byte (image.buffer, b);
+        Consume (1);
+      end loop;
+    end loop;
+  end Decode_Frame;
+
   ----------
   -- Load --
   ----------
 
-  procedure Load (image : in out Image_Descriptor) is
+  procedure Load
+    (image      : in out Image_Descriptor;
+     next_frame :    out Ada.Calendar.Day_Duration)
+  is
     pixels : Holder;
     width  : constant Positive := Positive (image.width);
     height : constant Positive := Positive (image.height);
     p : U32;
+    duration : Natural;
 
     procedure Next_Byte (b : out U8; available : out Boolean) is
     begin
@@ -855,20 +1076,48 @@ package body GID.Decoding_WebP is
       end case;
     end Convert;
 
+    procedure Output (source : Pixel_Array) is
+    begin
+      for y in 0 .. height - 1 loop
+        Set_X_Y (0, height - 1 - y);
+        for x in 0 .. width - 1 loop
+          p := source (y * width + x);
+          Put_Pixel (Convert (16), Convert (8), Convert (0), Convert (24));
+        end loop;
+        Feedback (((y + 1) * 100) / height);
+      end loop;
+    end Output;
+
   begin
+    next_frame := 0.0;
+    if image.WebP_stuff.animated then
+      --  After the last frame, the canvas is simply delivered again
+      if image.WebP_stuff.frame_pending then
+        Decode_Frame (image, duration);
+        if image.WebP_stuff.frame_pending then
+          --  A zero time would mean "no next frame"
+          image.next_frame :=
+            Ada.Calendar.Day_Duration'Max
+              (0.001,
+               Ada.Calendar.Day_Duration
+                 (Long_Float'Min
+                    (86_400.0,
+                     Long_Float (image.next_frame) + Long_Float (duration) / 1000.0)));
+          next_frame := image.next_frame;
+        else
+          image.next_frame := 0.0;
+        end if;
+      end if;
+      Check (image.WebP_stuff.canvas /= null, "no animation frame");
+      Output (image.WebP_stuff.canvas.all);
+      return;
+    end if;
     if image.WebP_stuff.lossy then
       Decode_Lossy (image, pixels);
     else
       Decode_VP8L (width, height, Next_Byte'Access, pixels);
     end if;
-    for y in 0 .. height - 1 loop
-      Set_X_Y (0, height - 1 - y);
-      for x in 0 .. width - 1 loop
-        p := pixels.p (y * width + x);
-        Put_Pixel (Convert (16), Convert (8), Convert (0), Convert (24));
-      end loop;
-      Feedback (((y + 1) * 100) / height);
-    end loop;
+    Output (pixels.p.all);
   end Load;
 
 end GID.Decoding_WebP;
