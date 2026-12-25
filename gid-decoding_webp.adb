@@ -44,6 +44,7 @@ package body GID.Decoding_WebP is
     root   : Root_Table;
     count  : Int_Array (0 .. max_bits);  --  Number of codes of each length
     sorted : p_Int_Array;                --  Symbols in canonical order
+    single : Boolean := False;           --  Only one symbol: no bit is read
   end record;
   overriding procedure Finalize (c : in out Prefix_Code);
   overriding procedure Finalize (c : in out Prefix_Code) is
@@ -86,6 +87,7 @@ package body GID.Decoding_WebP is
     Dispose (code.sorted);
     code.sorted := new Int_Array (0 .. total - 1);
     code.root := (others => <>);
+    code.single := total = 1;
     if total = 1 then
       --  A single symbol consumes no bit at all.
       for s in lengths'Range loop
@@ -275,6 +277,9 @@ package body GID.Decoding_WebP is
       e : Entry_Type;
       c, first, index : Natural := 0;
     begin
+      if code.single then
+        return Natural (code.root (0).symbol);
+      end if;
       Ensure (root_bits);
       e := code.root (Natural (bits and (2**root_bits - 1)));
       if e.length /= 255 then
