@@ -16,17 +16,18 @@
 --
 --  Image types currently supported:
 --
---     BMP, GIF, JPEG, PNG, PNM, QOI, TGA
+--     BMP, GIF, JPEG, PNG, PNM, QOI, TGA, WebP
 --
 --  Credits:
 --
 --     - Andre van Splunter: GIF's LZW decoder in Ada
 --     - Martin J. Fiedler: most of baseline JPEG (from NanoJPEG)
 --     - Tiago Becerra Paolini: most of progressive JPEG (from PyJpegDecoder)
+--     - Claude (AI by Anthropic): WebP decoder
 --
 --     More credits in gid_work.xls, sheet "credits".
 --
---  Copyright (c) Gautier de Montmollin 2010 .. 2025
+--  Copyright (c) Gautier de Montmollin 2010 .. 2026
 --
 --  Permission is hereby granted, free of charge, to any person obtaining a copy
 --  of this software and associated documentation files (the "Software"), to deal
@@ -174,7 +175,7 @@ package GID is
      --    and the image right after this one.
      --
      --    The return value is 0.0 if there is no next frame;
-     --    this includes the case of simgle-image data or formats.
+     --    this includes the case of single-image data or formats.
 
   ---------------------------------------------------------------------
   --  Some informations about the image, not necessary for decoding  --

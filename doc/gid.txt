@@ -8,9 +8,12 @@ some other stream, arrays of floating-point initial data
 for scientific calculations, a browser element, a device,...
 
 Currently supported formats are:
-  BMP, GIF, JPEG, PNG, PNM (PBM, PGM, PPM), QOI, TGA.
+  BMP, GIF, JPEG, PNG, PNM (PBM, PGM, PPM), QOI, TGA, WebP.
 
-Animations are supported (GIF, PNG).
+Animations are supported (GIF, PNG, WebP).
+
+WebP images can be lossless, lossy (with or without transparency)
+or animated. Frames of WebP animations are delivered fully composed.
 
 Some features:
 
@@ -80,8 +83,9 @@ in your project.
     test/to_bmp.adb     Middle-size command-line demo which converts all image
                           files given as argument into BMP image files with
                           the .dib extension. Contrary to mini.adb, it
-                          handles transparency (GIF, PNG, QOI, TGA), orientation
-                          (JPEG) and animation (GIF) as well, but of course
+                          handles transparency (GIF, PNG, QOI, TGA, WebP),
+                          orientation (JPEG) and animation (GIF, PNG, WebP)
+                          as well, but of course
                           it is more difficult to understand than mini.adb.
 
     test/all_rgb.adb    This program transforms an image into a similar image
@@ -181,6 +185,8 @@ the output bitmap, and this under the format you want or need to have.
 The exception to that is progressive JPEG, where the whole
 bitmap in a special colour space has to be stored and updated
 over multiple scans.
+Another exception is WebP: the image is entirely decoded in memory
+before it is output.
 
 As an example, the `to_bmp` demo stores the image as a packed
 RBG byte array with a 4-byte padding which is the appropriate
@@ -196,7 +202,8 @@ some sort of data in floating-point values, or do a statistic
 of the image.
 
 All memory used by GID is taken on the stack, with the exception
-of palettes, JPEG's DHT tables and JPEG progressive temporary image.
+of palettes, JPEG's DHT tables, JPEG progressive temporary image,
+and WebP's decoding buffers and animation canvas.
 Those are dynamically allocated on the heap and deallocated upon
 the scope's end of a variable of the Image_descriptor type.
 It means there is no possible memory leak. 
