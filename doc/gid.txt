@@ -51,6 +51,11 @@ Licensing, warranty, copyright, supported formats, authors, credits, history
 There is NO WARRANTY in the GID software.
 GID is licensed under the MIT License.
 You find the full license and copyright notice in gid.ads.
+The WebP decoder uses constant tables from libwebp (Copyright Google Inc.,
+BSD license). If you distribute programs containing GID in binary form, that
+license requires reproducing its copyright notice, conditions and disclaimer
+in the documentation or other materials provided with the distribution.
+The full text is at the top of gid-decoding_webp-vp8_tables.ads.
 Further details (especially, credits and history) can be found in gid_work.xls.
 
 Files
