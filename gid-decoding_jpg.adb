@@ -548,21 +548,6 @@ package body GID.Decoding_JPG is
 
   type Block_8x8 is array (0 .. 63) of Integer;
 
-  --  Reverse the zig-zag. If you follow the sequence 0, 1, 2, 3, ...
-  --  in the array below you find the original zig-zag sequence.
-  --  See also:
-  --    Figure A.6 - Zig-zag sequence of quantized DCT coefficients.
-  --
-  undo_zig_zag : constant array (0 .. 63) of Integer :=
-    (0,  1,  5,  6, 14, 15, 27, 28,
-     2,  4,  7, 13, 16, 26, 29, 42,
-     3,  8, 12, 17, 25, 30, 41, 43,
-     9, 11, 18, 24, 31, 40, 44, 53,
-    10, 19, 23, 32, 39, 45, 52, 54,
-    20, 22, 33, 38, 46, 51, 55, 60,
-    21, 34, 37, 47, 50, 56, 59, 61,
-    35, 36, 48, 49, 57, 58, 62, 63);
-
   --  Ordering within a 8x8 block, in zig-zag
   --  See: Figure 5 - Preparation of quantized
   --       coefficients for entropy encoding
@@ -576,16 +561,6 @@ package body GID.Decoding_JPG is
     29, 22, 15, 23, 30, 37, 44, 51,
     58, 59, 52, 45, 38, 31, 39, 46,
     53, 60, 61, 54, 47, 55, 62, 63);
-
-  zag_zig : constant array (0 .. 63, 1 .. 2) of Integer_32 :=
-     ((0, 0), (1, 0), (0, 1), (0, 2), (1, 1), (2, 0), (3, 0), (2, 1),
-      (1, 2), (0, 3), (0, 4), (1, 3), (2, 2), (3, 1), (4, 0), (5, 0),
-      (4, 1), (3, 2), (2, 3), (1, 4), (0, 5), (0, 6), (1, 5), (2, 4),
-      (3, 3), (4, 2), (5, 1), (6, 0), (7, 0), (6, 1), (5, 2), (4, 3),
-      (3, 4), (2, 5), (1, 6), (0, 7), (1, 7), (2, 6), (3, 5), (4, 4),
-      (5, 3), (6, 2), (7, 1), (7, 2), (6, 3), (5, 4), (4, 5), (3, 6),
-      (2, 7), (3, 7), (4, 6), (5, 5), (6, 4), (7, 3), (7, 4), (6, 5),
-      (5, 6), (4, 7), (5, 7), (6, 6), (7, 5), (7, 6), (6, 7), (7, 7));
 
   procedure Load (image : in out Image_Descriptor) is
     --
@@ -1224,26 +1199,25 @@ package body GID.Decoding_JPG is
       end loop macro_blocks_loop;
     end Baseline_DCT_Decoding_Scan;
 
-    --  For the Progressive JPEG format, we need to store the entire bitmap
-    --  in the selected colour space (usually, YCbCr).
+    --  For the Progressive JPEG format, we need to store all DCT coefficients.
+    --  There is one plane of 8x8 blocks per component, at the component's own
+    --  resolution. Within a block, the coefficients are in zig-zag order.
 
-    type Progressive_Bitmap is
-      array (Natural_32 range <>, Natural_32 range <>, Positive range <>) of Integer;
+    type Coef_Block is array (0 .. 63) of Integer_16;
+    type Coef_Plane is array (Natural range <>) of Coef_Block;
+    type Coef_Plane_Access is access Coef_Plane;
 
-    type Progressive_Bitmap_Access is access Progressive_Bitmap;
+    procedure Dispose is
+      new Ada.Unchecked_Deallocation (Coef_Plane, Coef_Plane_Access);
 
-    image_array : Progressive_Bitmap_Access := null;
-    array_width  : Natural_32;
-    array_height : Natural_32;
+    planes : array (Component) of Coef_Plane_Access;
+    --  Blocks per row in each plane, including the padding to whole MCU's.
+    plane_stride : array (Component) of Natural := (others => 0);
 
     components_amount : U8;
     compo : Component;
 
     scan_count : Natural := 0;
-
-    dump_file : File_Type;
-    dump_sep  : constant Character := ';';
-    max_refine_index_last : Natural := 0;  --  For statistics
 
     procedure Progressive_DCT_Decoding_Scan
       (spectral_selection_start,
@@ -1254,8 +1228,6 @@ package body GID.Decoding_JPG is
     --  NB: this procedure is called multiple times for
     --      a single image encoded as progressive JPEG.
     is
-      x, y : Natural_32;
-      repeat : Natural;
 
       ---------------------------
       --  Progressive DC Scan  --
@@ -1266,16 +1238,9 @@ package body GID.Decoding_JPG is
       procedure Progressive_DC_Scan;
 
       procedure Progressive_DC_Scan is
-        compo_idx : Natural;
         dc_value : Integer;
         code : U8;
       begin
-        if full_trace then
-          Put_Line
-            (dump_file,
-             "DC" & scan_count'Image & dump_sep &
-             "refining = "   & refining'Image);
-        end if;
         if not refining then
           for c in Component loop
             info_B (c).dc_predictor := 0;
@@ -1283,12 +1248,6 @@ package body GID.Decoding_JPG is
         end if;
         MCU_Loop :
         for current_mcu in 0 .. mcu_count - 1 loop
-          if full_trace then
-            Put_Line
-              (dump_file,
-               dump_sep & "current_mcu =" & current_mcu'Image);
-          end if;
-          compo_idx := 1;  --  Compact index (without holes).
           --  Loop through all color components
           Component_Loop :
           for c in Component loop
@@ -1296,65 +1255,40 @@ package body GID.Decoding_JPG is
               declare
                 info : JPEG_Defs.Info_per_Component_A
                   renames image.JPEG_stuff.info (c);
-                block_x, block_y, x_delta_x, y_delta_y : Natural_32;
-                new_bit : Integer;
+                --  A non-interleaved scan has one block per MCU.
+                blocks_x : constant Natural :=
+                  (if components_amount > 1 then info.ups.samples_hor else 1);
+                blocks_y : constant Natural :=
+                  (if components_amount > 1 then info.ups.samples_ver else 1);
+                first : constant Natural :=
+                  (current_mcu / mcu_count_h) * blocks_y * plane_stride (c) +
+                  (current_mcu mod mcu_count_h) * blocks_x;
               begin
-                --  (x, y) coordinates, on the image, of current MCU's corner
-                x := Natural_32 ((current_mcu mod mcu_count_h) * info.shape_x);
-                y := Natural_32 ((current_mcu  /  mcu_count_h) * info.shape_y);
-                if components_amount > 1 then
-                  repeat := info.repeat;
-                else
-                  repeat := 1;
-                end if;
-                if full_trace then
-                  Put_Line
-                    (dump_file,
-                     dump_sep & dump_sep &
-                     "repeat =" & repeat'Image & dump_sep &
-                     "component =" & c'Image);
-                end if;
-                --  Blocks of 8 x 8 pixels for the color component
-                for block_count in 0 .. repeat - 1 loop
-                  --  Coordinates of the block on the current MCU
-                  block_x := Natural_32 (block_count mod info.ups.samples_hor);
-                  block_y := Natural_32 (block_count  /  info.ups.samples_hor);
-                  x_delta_x := x + 8 * block_x;
-                  y_delta_y := y + 8 * block_y;
-                  if refining then
-                    --  Refining scan for the DC values
-                    new_bit := Get_Bits (1);
-                    if x_delta_x <= image_array'Last (1) and then y_delta_y <= image_array'Last (2) then
-                      image_array (x_delta_x, y_delta_y, compo_idx) :=
-                        image_array (x_delta_x, y_delta_y, compo_idx) +
-                          new_bit * (2 ** bit_position_low);
-                    end if;
-                  else
-                    --  Decode DC value
-                    Get_VLC
-                      (image.JPEG_stuff.vlc_defs (DC, info_B (c).ht_idx_DC).all,
-                       code,
-                       dc_value);
-                    dc_value := dc_value + info_B (c).dc_predictor;
-                    info_B (c).dc_predictor := dc_value;
-                    --  Store the partial DC value on the image array
-                    --  Note that dc_value can be (and is often) negative.
-
-                    if x_delta_x <= image_array'Last (1) and then y_delta_y <= image_array'Last (2) then
-                      image_array (x_delta_x, y_delta_y, compo_idx) := dc_value * (2 ** bit_position_low);
-                    end if;
-                  end if;
-                  if full_trace then
-                    Put_Line
-                      (dump_file,
-                       dump_sep & dump_sep & dump_sep &
-                       Integer_32'Image (x_delta_x) & dump_sep &
-                       Integer_32'Image (y_delta_y) & dump_sep &
-                       image_array (x_delta_x, y_delta_y, compo_idx)'Image);
-                  end if;
+                for by in 0 .. blocks_y - 1 loop
+                  for bx in 0 .. blocks_x - 1 loop
+                    declare
+                      coef : Integer_16 renames
+                        planes (c) (first + by * plane_stride (c) + bx) (0);
+                    begin
+                      if refining then
+                        --  Refining scan for the DC values
+                        if Get_Bits (1) /= 0 then
+                          coef := coef + Integer_16 (2 ** bit_position_low);
+                        end if;
+                      else
+                        --  Decode DC value
+                        Get_VLC
+                          (image.JPEG_stuff.vlc_defs (DC, info_B (c).ht_idx_DC).all,
+                           code,
+                           dc_value);
+                        dc_value := dc_value + info_B (c).dc_predictor;
+                        info_B (c).dc_predictor := dc_value;
+                        coef := Integer_16 (dc_value * (2 ** bit_position_low));
+                      end if;
+                    end;
+                  end loop;
                 end loop;
               end;
-              compo_idx := compo_idx + 1;
             end if;
           end loop Component_Loop;
           if current_mcu < mcu_count - 1 then
@@ -1384,104 +1318,76 @@ package body GID.Decoding_JPG is
       procedure Progressive_AC_Scan;
 
       procedure Progressive_AC_Scan is
-        compo_idx : Integer := 0;
+        p1 : constant Integer_16 := Integer_16 (2 ** bit_position_low);
+        eob_run : Natural := 0;
 
-        --  AC values that will be refined
-
-        max_refine_index : constant := 2000;  --  Value used by libjpeg.
-        refine_index_last : Natural := 0;
-        refine_point_x, refine_point_y :
-          array (1 .. max_refine_index) of Integer_32;
-
-        procedure Append (x, y : Integer_32) with Inline is
+        --  Read one correction bit for a coefficient which is already non-zero.
+        procedure Refine (coef : in out Integer_16) with Inline is
         begin
-          refine_index_last := refine_index_last + 1;
-          if refine_index_last > max_refine_index then
-            --  This check is unnecessary... unless
-            --  the built-in range checks have been disabled.
-            raise Constraint_Error
-              with
-                "Progressive JPEG: refining buffer capacity" &
-                max_refine_index'Image & " exceeded";
+          if Get_Bits (1) /= 0 then
+            coef := coef + (if coef > 0 then p1 else -p1);
           end if;
-          refine_point_x (refine_index_last) := x;
-          refine_point_y (refine_index_last) := y;
-        end Append;
+        end Refine;
 
-        --  Refining procedure
-        procedure Refine_AC is
-
-          idx : Integer := 1;
-          amount : Integer := refine_index_last;
-
-          procedure Refine_Batch (length : Integer) is
-            --  Perform the refinement of the AC values on a progressive scan.
-            refine_bits : constant Unsigned_32 := Unsigned_32 (Get_Bits (length));
-            mask : Unsigned_32 := 2 ** (length - 1);
-            new_bit, mem : Integer;
-            x, y : Integer_32;
-          begin
-            for i in 1 .. length loop
-              x := refine_point_x (idx);
-              y := refine_point_y (idx);
-              if (refine_bits and mask) /= 0 then
-                new_bit := 2 ** bit_position_low;
+        procedure Decode_Band (block : in out Coef_Block) is
+          k : Natural := spectral_selection_start;
+          symbol, run, size, value : Integer;
+        begin
+          if eob_run = 0 then
+            while k <= spectral_selection_end loop
+              symbol :=
+                Next_Huffval
+                  (image.JPEG_stuff.vlc_defs (AC, info_B (compo).ht_idx_AC).all);
+              run  := symbol / 16;
+              size := symbol mod 16;
+              if size = 0 and run < 15 then
+                --  End of band run, including the current block.
+                eob_run := 2 ** run + Get_Bits (run);
+                exit;
+              end if;
+              --  The new value's bits precede the correction bits.
+              value := 0;
+              if size > 0 then
+                value :=
+                  Bin_Twos_Complement (Get_Bits (size), size) * Integer (p1);
+              end if;
+              if refining then
+                --  Skip `run` zeros, refining the non-zero values on the way.
+                while k <= spectral_selection_end loop
+                  if block (k) /= 0 then
+                    Refine (block (k));
+                  else
+                    exit when run = 0;
+                    run := run - 1;
+                  end if;
+                  k := k + 1;
+                end loop;
               else
-                new_bit := 0;
+                k := k + run;
               end if;
-              mask := Shift_Right (mask, 1);
-              if full_trace then
-                mem := image_array (x, y, compo_idx);
+              if value /= 0 then
+                if k > spectral_selection_end then
+                  raise error_in_image_data with
+                    "JPEG, progressive: zig-zag index overflow";
+                end if;
+                block (k) := Integer_16 (value);
               end if;
-              if image_array (x, y, compo_idx) > 0 then
-                image_array (x, y, compo_idx) :=
-                  image_array (x, y, compo_idx) + new_bit;
-              else
-                image_array (x, y, compo_idx) :=
-                  image_array (x, y, compo_idx) - new_bit;
-              end if;
-              if full_trace then
-                Put_Line
-                  (dump_file,
-                   dump_sep & dump_sep & dump_sep &
-                   Integer_32'Image (x) & dump_sep &
-                   Integer_32'Image (y) & dump_sep &
-                   mem'Image & dump_sep &
-                   image_array
-                   (x, y, compo_idx)'Image & dump_sep &
-                   "refine_ac" & dump_sep &
-                   "new_bit =" & new_bit'Image);
-              end if;
-              idx := idx + 1;
+              k := k + 1;
             end loop;
-            amount := amount - length;
-          end Refine_Batch;
-
-          batch_size : constant := 16;
-
-        begin
-          if full_trace and then refine_index_last > 0 then
-            --  Put_Line
-            --    (dump_file,
-            --     dump_sep & dump_sep &
-            --     "Refining list, length:" & refine_index_last'Image);
-            max_refine_index_last :=
-              Integer'Max (max_refine_index_last, refine_index_last);
           end if;
-          while amount > batch_size loop
-            Refine_Batch (batch_size);
-          end loop;
-          Refine_Batch (amount);
-          refine_index_last := 0;
-        end Refine_AC;
+          if eob_run > 0 then
+            if refining then
+              while k <= spectral_selection_end loop
+                if block (k) /= 0 then
+                  Refine (block (k));
+                end if;
+                k := k + 1;
+              end loop;
+            end if;
+            eob_run := eob_run - 1;
+          end if;
+        end Decode_Band;
 
-        eob_run, zero_run : Natural := 0;
-        index : Integer;
-        huffman_value, run_magnitute : Integer;
-        ac_bits, ac_bits_length, eob_bits : Integer;
-        ac_value, current_value, mem_ac_value : Integer;
-        ac_x, ac_y, xr, yr : Integer_32;
-        current_mcu, previous_mcu : Integer;
       begin
         if components_amount > 1 then
           raise error_in_image_data with
@@ -1489,202 +1395,20 @@ package body GID.Decoding_JPG is
             " have a single color component";
         end if;
 
-        if full_trace then
-          Put_Line
-            (dump_file,
-             "AC" & scan_count'Image & dump_sep &
-             "refining = "   & refining'Image & dump_sep &
-             "single component = " & compo'Image);
-        end if;
-
-        for c in Component loop
-          if image.JPEG_stuff.compo_set (c) then
-            compo_idx := compo_idx + 1;
-            exit when c = compo;  --  THE colour component for that scan.
+        for current_block in 0 .. mcu_count - 1 loop
+          Decode_Band
+            (planes (compo)
+               ((current_block / mcu_count_h) * plane_stride (compo) +
+                current_block mod mcu_count_h));
+          if current_block < mcu_count - 1 then
+            Check_Restart (do_reset_predictors => False);
+            if image.JPEG_stuff.restart_interval > 0
+              and then rst_count = image.JPEG_stuff.restart_interval
+            then
+              eob_run := 0;
+            end if;
           end if;
         end loop;
-
-        refine_index_last := 0;
-
-        --  Decode and refine the AC values
-        current_mcu := 0;
-
-        MCU_Loop :
-        while current_mcu < mcu_count loop
-          if full_trace then
-            Put_Line
-              (dump_file,
-               dump_sep & "current_mcu =" & current_mcu'Image);
-          end if;
-
-          previous_mcu := current_mcu;
-
-          --  Coordinates of the MCU's corner on the image
-          x := Natural_32 ((current_mcu mod mcu_count_h) * 8);
-          y := Natural_32 ((current_mcu  /  mcu_count_h) * 8);
-
-          --  Loop through the band
-          index := spectral_selection_start;
-
-          Within_Band :
-          while index <= spectral_selection_end loop
-            --  ^ The element at the end of the band is included
-
-            --  Get the next Huffman value from the encoded data
-            huffman_value :=
-              Next_Huffval
-                (image.JPEG_stuff.vlc_defs (AC, info_B (compo).ht_idx_AC).all);
-            run_magnitute  := huffman_value  /  16;
-            ac_bits_length := huffman_value mod 16;
-
-            --  Determine the run length
-            if huffman_value = 0 then
-              --  End of band run of 1
-              eob_run := 1;
-              exit Within_Band;
-            elsif huffman_value = 16#F0# then
-              zero_run := 16;
-            elsif ac_bits_length = 0 then
-              --  End of band run
-              eob_bits := Get_Bits (run_magnitute);
-              eob_run := (2 ** run_magnitute) + eob_bits;
-              exit Within_Band;
-            else
-              --  Amount of zero values to skip
-              zero_run := run_magnitute;
-            end if;
-
-            --  Perform the zero run
-            if refining then
-              while zero_run > 0 loop
-                xr := zag_zig (index, 1);
-                yr := zag_zig (index, 2);
-                current_value := image_array (x + xr, y + yr, compo_idx);
-
-                if current_value = 0 then
-                  zero_run := zero_run - 1;
-                else
-                  Append (x + xr, y + yr);
-                end if;
-                index := index + 1;
-              end loop;
-            else
-              --  First scan
-              index := index + zero_run;
-              zero_run := 0;
-            end if;
-
-            --  Decode the next AC value
-            if ac_bits_length > 0 then
-              ac_bits := Get_Bits (ac_bits_length);
-              ac_value := Bin_Twos_Complement (ac_bits, ac_bits_length);
-
-              --  Store the AC value on the image array
-              --  (the zig-zag scan order is undone to find the
-              --   position of the value on the image)
-              ac_x := zag_zig (index, 1);
-              ac_y := zag_zig (index, 2);
-
-              --  In order to create a new AC value, the decoder needs to
-              --  be at a zero value (the index is moved until a zero is
-              --  found, other values along the way will be refined)
-              if refining then
-                while image_array (x + ac_x, y + ac_y, compo_idx) /= 0 loop
-                  Append (x + ac_x, y + ac_y);
-                  index := index + 1;
-                  if index > zag_zig'Last (1) then
-                    --  This check is unnecessary... unless
-                    --  the built-in range checks have been disabled.
-                    raise error_in_image_data with
-                      "JPEG, progressive: zig-zag index overflow";
-                  end if;
-                  ac_x := zag_zig (index, 1);
-                  ac_y := zag_zig (index, 2);
-                end loop;
-              end if;
-
-              if full_trace then
-                mem_ac_value := image_array (x + ac_x, y + ac_y, compo_idx);
-              end if;
-
-              --  Create a new ac_value
-              image_array (x + ac_x, y + ac_y, compo_idx) :=
-                ac_value * 2 ** bit_position_low;
-
-              if full_trace then
-                Put_Line
-                  (dump_file,
-                   dump_sep & dump_sep & dump_sep &
-                   Integer_32'Image (x + ac_x) & dump_sep &
-                   Integer_32'Image (y + ac_y) & dump_sep &
-                   mem_ac_value'Image & dump_sep &
-                   image_array
-                     (x + ac_x, y + ac_y, compo_idx)'Image & dump_sep &
-                   "new ac_value" & dump_sep &
-                   "new bit =" & Integer'Image (ac_value * 2 ** bit_position_low));
-              end if;
-              --  Move to the next value
-              index := index + 1;
-            end if;
-
-            --  Refine AC values skipped by the zero run
-            if refining then
-              Refine_AC;
-            end if;
-
-          end loop Within_Band;
-
-          --  Move to the next band if we are at the end of a band
-          if index > spectral_selection_end then
-            current_mcu := current_mcu + 1;
-            if refining then
-              --  Coordinates of the MCU's corner on the image
-              x := Natural_32 ((current_mcu mod mcu_count_h) * 8);
-              y := Natural_32 ((current_mcu  /  mcu_count_h) * 8);
-            end if;
-          end if;
-
-          --  Perform the end of band run
-          if refining then
-
-            while eob_run > 0 loop
-              xr := zag_zig (index, 1);
-              yr := zag_zig (index, 2);
-              current_value := image_array (x + xr, y + yr, compo_idx);
-
-              if current_value /= 0 then
-                Append (x + xr, y + yr);
-              end if;
-
-              index := index + 1;
-              if index > spectral_selection_end then
-
-                --  Move to the next band
-                eob_run := eob_run - 1;
-                current_mcu := current_mcu + 1;
-                index := spectral_selection_start;
-
-                --  Coordinates of the MCU's corner on the image
-                x := Natural_32 ((current_mcu mod mcu_count_h) * 8);
-                y := Natural_32 ((current_mcu  /  mcu_count_h) * 8);
-              end if;
-            end loop;
-
-            Refine_AC;
-
-          else
-             --  First scan
-             current_mcu := current_mcu + eob_run;
-             eob_run := 0;
-          end if;
-
-          --  The restart interval counts blocks, and an end-of-band run
-          --  can cover many of them in a single iteration.
-          for m in previous_mcu + 1 .. Integer'Min (current_mcu, mcu_count - 1) loop
-            Check_Restart (do_reset_predictors => False);
-          end loop;
-
-        end loop MCU_Loop;
       end Progressive_AC_Scan;
 
       procedure Progressive_AC_Non_Refining_Scan
@@ -1704,6 +1428,7 @@ package body GID.Decoding_JPG is
         kind := DC;
       elsif spectral_selection_start > 0
         and then spectral_selection_end >= spectral_selection_start
+        and then spectral_selection_end <= 63
       then
         kind := AC;
       else
@@ -1750,135 +1475,70 @@ package body GID.Decoding_JPG is
       --  as in PyJpegDecoder.
       mb : Macro_8x8_Block (Component, 1 .. ssxmax, 1 .. ssymax);
       x0, y0 : Integer_32 := 0;
-      mb_x, mb_y : Natural := 0;
-      c_idx : Natural;
-
-      --  Coordinates in the temporary image_array are *not* extended
-      --  for the upsampling, which gives a bit more complexity, especially
-      --  since it depends on settings *per component*...
-      x_image_array, y_image_array :
-        array (Component) of Natural_32 := (others => 0);
-
-      qt_zz : array (Component) of JPEG_Defs.Quantization_Table;
-
     begin
-      c_idx := 0;
-      for c in Component loop
-        if image.JPEG_stuff.compo_set (c) then
-          c_idx := c_idx + 1;
-          for i in qt_zz (c)'Range loop
-            qt_zz (c)(i) :=
-              image.JPEG_stuff.qt_list (info_A (c).qt_assoc)
-                (undo_zig_zag (i));
-          end loop;
-          if full_trace then
-            Put_Line (dump_file, "Image array (pre-IDCT) for " & c'Image);
-            for y in image_array'Range (2) loop
-              for x in image_array'Range (1) loop
-                Put (dump_file, image_array (x, y, c_idx)'Image & dump_sep);
-              end loop;
-              New_Line (dump_file);
-            end loop;
-            New_Line (dump_file);
-          end if;
-        end if;
-      end loop;
-      --
-      macro_blocks_loop :
-      loop
-        c_idx := 0;
-        components_loop :
-        for c in Component loop
-          if image.JPEG_stuff.compo_set (c) then
-            c_idx := c_idx + 1;
-            --  !!  To do: make specialized instances called
-            --             depending on info_A (c).upsampling_profile.
-            samples_y_loop :
-            for sby in reverse 1 .. info_A (c).ups.samples_ver loop
-              samples_x_loop :
-              for sbx in reverse 1 .. info_A (c).ups.samples_hor loop
-                declare
-                  block : Block_8x8 renames mb (c, sbx, sby);
-                  qt_local : JPEG_Defs.Quantization_Table renames qt_zz (c);
-                  x_base : constant Natural_32 := x_image_array (c) + Integer_32 (8 * (sbx - 1));
-                  y_base : constant Natural_32 := y_image_array (c) + Integer_32 (8 * (sby - 1));
-                begin
-                  if x_base + 7 <= image_array'Last (1) and then y_base + 7 <= image_array'Last (2) then
-                    --  Copy block data:
-                    for yb in reverse 0 .. 7 loop
-                      for xb in reverse 0 .. 7 loop
-                        block (xb + yb * 8) :=
-                          image_array (x_base + Natural_32 (xb), y_base + Natural_32 (yb), c_idx);
-                      end loop;
-                    end loop;
-                  else
-                    block := (others => 0);
-                  end if;
-                  --  Undo quantization on the block:
-                  for i in reverse 0 .. 63 loop
-                    block (i) := block (i) * qt_local (i);
-                  end loop;
-                  Inverse_DCT_8x8_Block (block);
-                end;
-              end loop samples_x_loop;
-            end loop samples_y_loop;
-          end if;
-          x_image_array (c) :=
-            x_image_array (c) + Integer_32 (info_A (c).ups.samples_hor * 8);
-        end loop components_loop;
-        --  All components of the current macro-block are now processed.
-        --  Steps 4, 5, 6 happen here:
-        Upsampling_and_Output (mb, x0, y0);
-        --
-        mb_x := mb_x + 1;
-        x0 := x0 + Integer_32 (sample_shape_max_x);
-        if mb_x >= mcu_count_image_h then
-          mb_x := 0;
-          x0 := 0;
-          mb_y := mb_y + 1;
-          y0 := y0 + Integer_32 (sample_shape_max_y);
+      for mb_y in 0 .. mcu_count_image_v - 1 loop
+        x0 := 0;
+        for mb_x in 0 .. mcu_count_image_h - 1 loop
           for c in Component loop
-            x_image_array (c) := 0;
-            y_image_array (c) :=
-              y_image_array (c) + Integer_32 (info_A (c).ups.samples_ver * 8);
+            if image.JPEG_stuff.compo_set (c) then
+              declare
+                qt : JPEG_Defs.Quantization_Table
+                  renames image.JPEG_stuff.qt_list (info_A (c).qt_assoc);
+                sh : constant Natural := info_A (c).ups.samples_hor;
+                sv : constant Natural := info_A (c).ups.samples_ver;
+              begin
+                for sby in 1 .. sv loop
+                  for sbx in 1 .. sh loop
+                    declare
+                      block : Block_8x8 renames mb (c, sbx, sby);
+                      coefs : Coef_Block renames
+                        planes (c)
+                          ((mb_y * sv + sby - 1) * plane_stride (c) +
+                           mb_x * sh + sbx - 1);
+                    begin
+                      --  Undo quantization and zig-zag
+                      for k in Coef_Block'Range loop
+                        block (zig_zag (k)) := Integer (coefs (k)) * qt (k);
+                      end loop;
+                      Inverse_DCT_8x8_Block (block);
+                    end;
+                  end loop;
+                end loop;
+              end;
+            end if;
           end loop;
-          Feedback (50 + (50 * mb_y) / mcu_count_image_v);
-          exit macro_blocks_loop when mb_y >= mcu_count_image_v;
-        end if;
-      end loop macro_blocks_loop;
+          --  Steps 4, 5, 6 happen here:
+          Upsampling_and_Output (mb, x0, y0);
+          x0 := x0 + Integer_32 (sample_shape_max_x);
+        end loop;
+        y0 := y0 + Integer_32 (sample_shape_max_y);
+        Feedback (50 + (50 * (mb_y + 1)) / mcu_count_image_v);
+      end loop;
     end Finalize_Progressive_DCT_Decoding;
 
     --  Start Of Scan (and image data which follow)
     --
     procedure Read_SOS is
 
-      procedure Create_Image_Array is
-        count_h, count_v, sx, sy : Natural_32;
+      procedure Create_Planes is
       begin
-        --  3-dimensional array to store the color values of each pixel on the image
-        --  array(x-coordinate, y-coordinate, color)
-        sx := Natural_32 (sample_shape_max_x);
-        sy := Natural_32 (sample_shape_max_y);
-        --  Include padding if dimensions are not exactly a multiple of sx or sy.
-        count_h := (image.width  / sx) + (if image.width  mod sx = 0 then 0 else 1);
-        count_v := (image.height / sy) + (if image.height mod sy = 0 then 0 else 1);
-        array_width  := sx * count_h;
-        array_height := sy * count_v;
-
-        image_array :=
-          new Progressive_Bitmap
-            (0 .. array_width - 1,
-             0 .. array_height - 1,
-             1 .. image.subformat_id);
-
-        for x in image_array'Range (1) loop
-          for y in image_array'Range (2) loop
-            for c_idx in image_array'Range (3) loop
-              image_array (x, y, c_idx) := 0;
+        mcu_count_image_h :=
+          (Integer (image.width) + sample_shape_max_x - 1) / sample_shape_max_x;
+        mcu_count_image_v :=
+          (Integer (image.height) + sample_shape_max_y - 1) / sample_shape_max_y;
+        for c in Component loop
+          if image.JPEG_stuff.compo_set (c) then
+            plane_stride (c) := mcu_count_image_h * info_A (c).ups.samples_hor;
+            planes (c) :=
+              new Coef_Plane
+                (0 .. plane_stride (c) *
+                      mcu_count_image_v * info_A (c).ups.samples_ver - 1);
+            for block of planes (c).all loop
+              block := (others => 0);
             end loop;
-          end loop;
+          end if;
         end loop;
-      end Create_Image_Array;
+      end Create_Planes;
 
       b, id_base : U8;
       mcu_width, mcu_height : Natural;
@@ -1959,21 +1619,13 @@ package body GID.Decoding_JPG is
         layer_height := LF (image.height) / sample_ratio_v;
         mcu_count_h := Integer (LF'Ceiling (layer_width / LF (mcu_width)));
         mcu_count_v := Integer (LF'Ceiling (layer_height / LF (mcu_height)));
-        --  In case of a monochrome image, all scans have
-        --  a single component (Y).
-        if mcu_count_image_h = 0 then
-          mcu_count_image_h := mcu_count_h;
-        end if;
-        if mcu_count_image_v = 0 then
-          mcu_count_image_v := mcu_count_v;
-        end if;
       end if;
 
       mcu_count := mcu_count_h * mcu_count_v;
 
-      --  Create the image array (if one does not exist already)
-      if image.progressive and then image_array = null then
-        Create_Image_Array;
+      --  Create the coefficient planes (if they do not exist already)
+      if image.progressive and then scan_count = 1 then
+        Create_Planes;
       end if;
 
       if some_trace then
@@ -2034,15 +1686,7 @@ package body GID.Decoding_JPG is
     head : Segment_Head;
     b : U8;
 
-    procedure Dispose is
-      new Ada.Unchecked_Deallocation
-        (Progressive_Bitmap, Progressive_Bitmap_Access);
-
   begin  --  Load
-    if full_trace then
-      Create (dump_file, Out_File, "jpeg_dump.csv");
-      --  Put_Line (dump_file, "Progressive : " & image.progressive'Image);
-    end if;
     loop
       if full_trace then
         Put_Line ("Reading Segment Marker (Load)");
@@ -2103,16 +1747,9 @@ package body GID.Decoding_JPG is
           Skip_Segment_Data (image, head);
       end case;
     end loop;
-    Dispose (image_array);
-    if full_trace then
-      Close (dump_file);
-      if image.progressive then
-        New_Line;
-        Put_Line
-          ("Longest refining list:" &
-           max_refine_index_last'Image & " points.");
-      end if;
-    end if;
+    for c in Component loop
+      Dispose (planes (c));
+    end loop;
   end Load;
 
 end GID.Decoding_JPG;
