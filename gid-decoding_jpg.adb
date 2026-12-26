@@ -1157,6 +1157,11 @@ package body GID.Decoding_JPG is
             "; code found " & hexa_w &
             "; expected " & hexa_exp;
         end if;
+        --  This marker is consumed: it must not be taken later for the
+        --  marker which follows the scan.
+        if memo_marker = U8 (expected and 16#FF#) then
+          memo_marker := 0;
+        end if;
         next_rst := (next_rst + 1) and 7;
         rst_count := image.JPEG_stuff.restart_interval;
         if do_reset_predictors then
@@ -1379,17 +1384,6 @@ package body GID.Decoding_JPG is
       procedure Progressive_AC_Scan;
 
       procedure Progressive_AC_Scan is
-        --  !! TBD: fix following issue in the AC scan:
-        --
-        --  Images with Restart markers crash the decoder in the AC scan
-        --  phase: for some reason, the RST_0 marker appears too early.
-        --  Note that the decoder works fine for images without Restart
-        --  markers (which is the case for progressive JPEG images to be
-        --  found on social networks).
-        --  A way of investigating the issue would be to run
-        --  GID and PyJpegDecoder step-by-step on the same data.
-        --
-
         compo_idx : Integer := 0;
 
         --  AC values that will be refined
@@ -1487,7 +1481,7 @@ package body GID.Decoding_JPG is
         ac_bits, ac_bits_length, eob_bits : Integer;
         ac_value, current_value, mem_ac_value : Integer;
         ac_x, ac_y, xr, yr : Integer_32;
-        current_mcu : Integer;
+        current_mcu, previous_mcu : Integer;
       begin
         if components_amount > 1 then
           raise error_in_image_data with
@@ -1522,6 +1516,8 @@ package body GID.Decoding_JPG is
               (dump_file,
                dump_sep & "current_mcu =" & current_mcu'Image);
           end if;
+
+          previous_mcu := current_mcu;
 
           --  Coordinates of the MCU's corner on the image
           x := Natural_32 ((current_mcu mod mcu_count_h) * 8);
@@ -1682,9 +1678,11 @@ package body GID.Decoding_JPG is
              eob_run := 0;
           end if;
 
-          if current_mcu < mcu_count - 1 then
+          --  The restart interval counts blocks, and an end-of-band run
+          --  can cover many of them in a single iteration.
+          for m in previous_mcu + 1 .. Integer'Min (current_mcu, mcu_count - 1) loop
             Check_Restart (do_reset_predictors => False);
-          end if;
+          end loop;
 
         end loop MCU_Loop;
       end Progressive_AC_Scan;
