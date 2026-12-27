@@ -7,6 +7,9 @@
 --  by the PyJpegDecoder code by Tiago Becerra Paolini,
 --  available under the MIT Licence. Web link:
 --    https://github.com/tbpaolini/PyJpegDecoder
+--  The progressive JPEG decoder was substantially improved
+--  by Claude AI (Sonnet 5.6 medium): total decoding run-time,
+--  including fixed costs, was divided by 2 !
 
 --  Other informations:
 --    JPEG standard

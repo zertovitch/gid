@@ -23,7 +23,7 @@
 --     - Andre van Splunter: GIF's LZW decoder in Ada
 --     - Martin J. Fiedler: most of baseline JPEG (from NanoJPEG)
 --     - Tiago Becerra Paolini: most of progressive JPEG (from PyJpegDecoder)
---     - Claude (AI by Anthropic): WebP decoder
+--     - Claude (AI by Anthropic): WebP decoder and progressive JPEG optimization
 --
 --     More credits in gid_work.xls, sheet "credits".
 --
@@ -228,8 +228,8 @@ package GID is
   --  Information about this package - e.g. for an "about" box  --
   ----------------------------------------------------------------
 
-  version   : constant String := "016, preview 1";
-  reference : constant String := "26-Dec-2026";
+  version   : constant String := "016, preview 2";
+  reference : constant String := "27-Dec-2026";
   --  Hopefully the latest version can be acquired from one of those URLs:
   web       : constant String := "http://gen-img-dec.sf.net/";
   web2      : constant String := "https://sourceforge.net/projects/gen-img-dec/";
