@@ -1619,6 +1619,14 @@ package body GID.Decoding_JPG is
         layer_height := LF (image.height) / sample_ratio_v;
         mcu_count_h := Integer (LF'Ceiling (layer_width / LF (mcu_width)));
         mcu_count_v := Integer (LF'Ceiling (layer_height / LF (mcu_height)));
+        --  In case of a monochrome image, all scans have
+        --  a single component (Y).
+        if mcu_count_image_h = 0 then
+          mcu_count_image_h := mcu_count_h;
+        end if;
+        if mcu_count_image_v = 0 then
+          mcu_count_image_v := mcu_count_v;
+        end if;
       end if;
 
       mcu_count := mcu_count_h * mcu_count_v;
