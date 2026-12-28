@@ -157,6 +157,7 @@ package body GID is
     next_frame := 0.0;
     --  ^  Value updated in case of an animation and when
     --     current frame is not the last frame.
+
     case image.format is
       when BMP =>        BMP_Load (image);
       when GIF =>        GIF_Load (image, next_frame);
@@ -168,6 +169,10 @@ package body GID is
       when TGA =>        TGA_Load (image);
       when others =>     raise known_but_unsupported_image_format;
     end case;
+
+  exception
+    when Ada.IO_Exceptions.End_Error =>
+      raise error_in_image_data with "Image data is truncated";
   end Load_Image_Contents;
 
   ---------------------------------------
