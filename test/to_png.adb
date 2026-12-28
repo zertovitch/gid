@@ -463,8 +463,9 @@ procedure To_PNG is
     when GID.known_but_unsupported_image_format => Close_With_Error_Message ("image format not supported");
     when GID.unsupported_image_subformat        => Close_With_Error_Message ("image subformat not supported");
     when GID.invalid_primary_color_range        => Close_With_Error_Message ("color range not supported");
-    --  when e : GID.error_in_image_data =>
-    --    Close_With_Error_Message ("error in image data: " & Ada.Exceptions.Exception_Message (e));
+    --  Comment the following lines for debugging GID (full trace-back):
+    when e : GID.error_in_image_data =>
+      Close_With_Error_Message ("error in image data: " & Ada.Exceptions.Exception_Message (e));
 
   end Process;
 

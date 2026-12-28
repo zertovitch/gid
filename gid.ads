@@ -228,8 +228,8 @@ package GID is
   --  Information about this package - e.g. for an "about" box  --
   ----------------------------------------------------------------
 
-  version   : constant String := "016, preview 2";
-  reference : constant String := "27-Dec-2026";
+  version   : constant String := "016, preview 3";
+  reference : constant String := "28-Dec-2026";
   --  Hopefully the latest version can be acquired from one of those URLs:
   web       : constant String := "http://gen-img-dec.sf.net/";
   web2      : constant String := "https://sourceforge.net/projects/gen-img-dec/";
@@ -355,6 +355,7 @@ private
 
   type JPEG_Stuff_Type is record
     compo_set        : JPEG_Defs.Compo_Set_Type := (others => False);
+    id_base          : U8 := 1;  --  Component ID of Y, as numbered in SOF
     color_space      : JPEG_Defs.Supported_Color_Space;
     info             : JPEG_Defs.Component_Info_A;
     max_samples_hor  : Natural;

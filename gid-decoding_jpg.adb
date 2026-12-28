@@ -186,7 +186,7 @@ package body GID.Decoding_JPG is
   --  SOF - Start Of Frame (the real header)
   procedure Read_SOF (image : in out Image_Descriptor; sh : Segment_Head) is
     use Bounded_255;
-    b, bits_pp_primary, id_base : U8;
+    b, bits_pp_primary : U8;
     w, h : U16;
     compo : JPEG_Defs.Component;
   begin
@@ -222,7 +222,7 @@ package body GID.Decoding_JPG is
     --
     image.JPEG_stuff.max_samples_hor := 0;
     image.JPEG_stuff.max_samples_ver := 0;
-    id_base := 1;
+    image.JPEG_stuff.id_base := 1;
     --  For each component: 3 bytes information: ID, sampling factors, quantization table number
     for i in 1 .. image.subformat_id loop
       --  Component ID (1 = Y, 2 = Cb, 3 = Cr, 4 = I, 5 = Q)
@@ -230,15 +230,15 @@ package body GID.Decoding_JPG is
       if b = 0 then
         --  Workaround for a bug in some encoders, for instance Intel(R) JPEG Library,
         --  version [2.0.18.50] as in some Photoshop versions : IDs are numbered 0, 1, 2.
-        id_base := 0;
+        image.JPEG_stuff.id_base := 0;
         if full_trace then
-          Put_Line ("SOF: Off-by one error in image data: component Id");
+          Put_Line ("SOF: Off-by-one error in image data: component Id");
         end if;
       end if;
-      if b - id_base > Component'Pos (Component'Last) then
+      if b - image.JPEG_stuff.id_base > Component'Pos (Component'Last) then
         raise error_in_image_data with "JPEG: SOF: invalid component ID: " & b'Image;
       end if;
-      compo := JPEG_Defs.Component'Val (b - id_base);
+      compo := JPEG_Defs.Component'Val (b - image.JPEG_stuff.id_base);
       image.JPEG_stuff.compo_set (compo) := True;
       declare
         stuff : JPEG_Stuff_Type renames image.JPEG_stuff;
@@ -1569,7 +1569,9 @@ package body GID.Decoding_JPG is
       end if;
 
       scan_compo_set := (others => False);
-      id_base := 1;
+      --  The scan uses the same component numbering as the frame header (SOF).
+      --  NB: a scan may contain component 1 only, without component 0.
+      id_base := image.JPEG_stuff.id_base;
       for i in 1 .. components_amount loop
         Get_Byte (image.buffer, b);
         if b = 0 then
@@ -1577,7 +1579,7 @@ package body GID.Decoding_JPG is
           --  for image's header in Read_SOF)
           id_base := 0;
           if full_trace then
-            Put_Line ("SOS: Off-by one error in image data: component Id");
+            Put_Line ("SOS: Off-by-one error in image data: component Id");
           end if;
         end if;
         if b - id_base > Component'Pos (Component'Last) then
