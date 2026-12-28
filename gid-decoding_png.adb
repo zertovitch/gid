@@ -661,7 +661,7 @@ package body GID.Decoding_PNG is
         end loop;
         if ch.kind /= IDAT then
           raise error_in_image_data
-            with "PNG: additional data chunk must be an IDAT";
+            with "PNG: additional data chunk must be an IDAT, found " & ch.kind'Image;
         end if;
       end Jump_IDAT;
 
@@ -1342,13 +1342,17 @@ package body GID.Decoding_PNG is
         --    minus both zlib header bytes.
         UnZ_Meth.Inflate;
 
-        UnZ_IO.Read_raw_byte (b);
+        --  The Adler-32 checksum starts at the next byte boundary. The bit buffer
+        --  may have read some of its bytes in advance, so we need to get all of
+        --  them through the bit buffer and not directly from the input.
+        UnZ_IO.Bit_buffer.Dump_to_byte_boundary;
+        b := U8 (UnZ_IO.Bit_buffer.Read_and_dump (8));
         adler_ok :=              b = U8 (UnZ_Glob.adler_2  /  256);
-        UnZ_IO.Read_raw_byte (b);
+        b := U8 (UnZ_IO.Bit_buffer.Read_and_dump (8));
         adler_ok := adler_ok and b = U8 (UnZ_Glob.adler_2 rem 256);
-        UnZ_IO.Read_raw_byte (b);
+        b := U8 (UnZ_IO.Bit_buffer.Read_and_dump (8));
         adler_ok := adler_ok and b = U8 (UnZ_Glob.adler_1  /  256);
-        UnZ_IO.Read_raw_byte (b);
+        b := U8 (UnZ_IO.Bit_buffer.Read_and_dump (8));
         adler_ok := adler_ok and b = U8 (UnZ_Glob.adler_1 rem 256);
 
         if not adler_ok then
@@ -1591,14 +1595,7 @@ package body GID.Decoding_PNG is
           --  NB: the compressed data may hold on several IDAT chunks.
           --      It means that right in the middle of compressed data, you
           --      can have a chunk crc, and a new IDAT header!...
-          begin
-            Load_Frame;
-            --  exception
-            --    when error_in_image_data =>
-            --      --  Vicious IEND at the wrong place
-            --      --  basi4a08.png test image (corrupt, imho)
-            --      null;
-          end;
+          Load_Frame;
           pause_chunk_processing := True;  --  Come back on next frame...
         when tEXt =>
           Textual_Data;

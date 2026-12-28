@@ -331,7 +331,7 @@ package body GID.Headers is
       end case;
       case compression is
         when BI_RGB =>
-          null;  --  Supported -    !!  TBD: support BI_RLE8, BI_RLE4.
+          null;  --  Supported - TBD: support BI_RLE8, BI_RLE4.
         when others =>
           raise unsupported_image_subformat
             with "BMP: unsupported compression: " & compression'Image;
