@@ -5,7 +5,8 @@
 --
 with GID.Buffering, GID.Color_tables;
 
-with Ada.Text_IO;
+with Ada.IO_Exceptions,
+     Ada.Text_IO;
 
 package body GID.Decoding_GIF is
 
@@ -614,6 +615,20 @@ package body GID.Decoding_GIF is
     Feedback (100);
     --
     Get_Byte (image.buffer, temp);  --  Zero-size sub-block
+
+    --  A zero time would mean "no next frame", but some animations have
+    --  a zero delay on their first frame(s). So, we check what follows.
+    if next_frame = 0.0 then
+      begin
+        Buffering.Peek_Byte (image.buffer, temp);
+        if Character'Val (temp) /= ';' then
+          next_frame := Ada.Calendar.Day_Duration'Max (0.001, image.next_frame);
+        end if;
+      exception
+        when Ada.IO_Exceptions.End_Error =>
+          null;  --  Trailer is missing: we consider it is the last frame.
+      end;
+    end if;
   end Load;
 
 end GID.Decoding_GIF;

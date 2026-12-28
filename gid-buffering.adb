@@ -80,4 +80,10 @@ package body GID.Buffering is
     b.input_index := b.input_index + 1;
   end Get_Byte;
 
+  procedure Peek_Byte (b : in out Input_Buffer; byte : out U8) is
+  begin
+    Get_Byte (b, byte);
+    b.input_index := b.input_index - 1;
+  end Peek_Byte;
+
 end GID.Buffering;

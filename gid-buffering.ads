@@ -12,6 +12,9 @@ private package GID.Buffering is
   procedure Get_Byte (b : in out Input_Buffer; byte : out U8);
   pragma Inline (Get_Byte);
 
+  --  Same as Get_Byte, but the byte remains to be read.
+  procedure Peek_Byte (b : in out Input_Buffer; byte : out U8);
+
 private
 
   subtype Size_test_a is Byte_Array (1 .. 19);
