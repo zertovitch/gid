@@ -20,6 +20,7 @@ with Fast_IO;
 with Ada.Calendar,
      Ada.Characters.Handling,
      Ada.Command_Line,
+     Ada.Exceptions,
      Ada.Streams.Stream_IO,
      Ada.Strings.Fixed,
      Ada.Strings.Unbounded,
@@ -382,7 +383,17 @@ procedure To_BMP is
   end Dump_BMP_24;
 
   procedure Process (name : String; as_background, test_only : Boolean) is
+
     f : Ada.Streams.Stream_IO.File_Type;
+
+    procedure Close_With_Error_Message (msg : String) is
+    begin
+      if Is_Open (f) then
+        Close (f);
+      end if;
+      Put_Line (Current_Error, "  Error: " & msg);
+    end Close_With_Error_Message;
+
     i : GID.Image_Descriptor;
     up_name : constant String := To_Upper (name);
     --
@@ -508,11 +519,13 @@ procedure To_BMP is
        "Time elapsed:" & Duration'Image (T1 - T0) & " seconds.");
 
   exception
-    when GID.unknown_image_format =>
-      Put_Line (Current_Error, "  Image format is unknown!");
-      if Is_Open (f) then
-        Close (f);
-      end if;
+    when GID.unknown_image_format               => Close_With_Error_Message ("image format is unknown");
+    when GID.known_but_unsupported_image_format => Close_With_Error_Message ("image format not supported");
+    when GID.unsupported_image_subformat        => Close_With_Error_Message ("image subformat not supported");
+    when GID.invalid_primary_color_range        => Close_With_Error_Message ("color range not supported");
+    when e : GID.error_in_image_data =>
+      Close_With_Error_Message ("error in image data: " & Ada.Exceptions.Exception_Message (e));
+
   end Process;
 
   test_only : Boolean := False;
