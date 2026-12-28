@@ -267,9 +267,10 @@ package body GID.Decoding_GIF is
       bad_code_count : Natural := 0;
 
     begin  --  GIF_Decode
+
       --  The decoder source and the cool comments are kindly donated by
-      --  André van Splunter.
-      --
+      --  Andre van Splunter.
+
       curr_size := Init_Code_Size;
       --  This is the main loop.  For each code we get we pass through the
       --  linked list of prefix codes, pushing the corresponding "character"
@@ -279,7 +280,27 @@ package body GID.Decoding_GIF is
       --  included for the clear code, and the whole thing ends when we get
       --  an ending code.
       C := Read_Code;
+
+      --  Claude AI fix, 28-Dec-2026:
+      --
+      --  Normally, the first code is a Clear code, but some encoders omit it.
+      --  Then, the first code must be processed as if a Clear code preceded it:
+      --  it is output, but no entry is added to the string table.
+      --
+      --  From the documentation:
+      --      Graphics Interchange Format Version 89a
+      --      Appendix F. Variable-Length-Code LZW Compression
+      --      "Encoders should output a Clear code as the first code of each image data stream."
+      --
+      if C < Clear_Code then
+        Oc := C;
+        Fc := C;
+        Next_Pixel (C);
+        C := Read_Code;
+      end if;
+
       while C /= Ending_Code loop
+
          --  If the code is a clear code, reinitialize all necessary items.
          if C = Clear_Code then
             curr_size := Init_Code_Size;
@@ -369,6 +390,7 @@ package body GID.Decoding_GIF is
                stack_idx := stack_idx - 1;
             end loop;
          end if;
+
          C := Read_Code;
       end loop;
       if full_trace and then bad_code_count > 0 then
