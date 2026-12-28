@@ -35,7 +35,7 @@ with GID.Headers,
      GID.Decoding_TGA,
      GID.Decoding_WebP;
 
-with Ada.Unchecked_Deallocation;
+with Ada.IO_Exceptions, Ada.Unchecked_Deallocation;
 
 package body GID is
 
