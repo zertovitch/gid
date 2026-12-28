@@ -176,7 +176,10 @@ package body GID.Decoding_PNG is
         --  a f
         a, b, c, p, pa, pb, pc, pr : Integer;
         j : Integer := 0;
+        --  With less than 8 bits per pixel, x advances by several pixels per byte:
+        pixels_per_byte : constant Positive := Integer'Max (1, 8 / png_bits_per_pixel);
       begin
+
         if full_trace and then x = 0 then
           if y = 0 then
             Ada.Text_IO.New_Line;
@@ -184,24 +187,24 @@ package body GID.Decoding_PNG is
           Ada.Text_IO.Put_Line
             ("row" & y'Image & ": filter= " & current_filter'Image);
         end if;
-        --
-        --  !! find a way to have f99n0g04.png decoded correctly...
-        --     seems a filter issue.
-        --
+
         case current_filter is
+
           when None    =>
             --  Recon(x) = Filt(x)
             u := f;
+
           when Sub     =>
             --  Recon(x) = Filt(x) + Recon(a)
             if x > 0 then
               for i in f'Range loop
-                u (u'First + j) := f (i) + mem_row_bytes (curr_row)((x - 1) * bytes_to_unfilter + j);
+                u (u'First + j) := f (i) + mem_row_bytes (curr_row)((x - pixels_per_byte) * bytes_to_unfilter + j);
                 j := j + 1;
               end loop;
             else
               u := f;
             end if;
+
           when Up      =>
             --  Recon(x) = Filt(x) + Recon(b)
             if y > 0 then
@@ -212,11 +215,12 @@ package body GID.Decoding_PNG is
             else
               u := f;
             end if;
+
           when Average =>
             --  Recon(x) = Filt(x) + floor((Recon(a) + Recon(b)) / 2)
             for i in f'Range loop
               if x > 0 then
-                a := Integer (mem_row_bytes (curr_row)((x - 1) * bytes_to_unfilter + j));
+                a := Integer (mem_row_bytes (curr_row)((x - pixels_per_byte) * bytes_to_unfilter + j));
               else
                 a := 0;
               end if;
@@ -228,11 +232,12 @@ package body GID.Decoding_PNG is
               u (u'First + j) := U8 ((Integer (f (i)) + (a + b) / 2) mod 256);
               j := j + 1;
             end loop;
+
           when Paeth   =>
             --  Recon(x) = Filt(x) + PaethPredictor(Recon(a), Recon(b), Recon(c))
             for i in f'Range loop
               if x > 0 then
-                a := Integer (mem_row_bytes (curr_row)((x - 1) * bytes_to_unfilter + j));
+                a := Integer (mem_row_bytes (curr_row)((x - pixels_per_byte) * bytes_to_unfilter + j));
               else
                 a := 0;
               end if;
@@ -242,7 +247,7 @@ package body GID.Decoding_PNG is
                 b := 0;
               end if;
               if x > 0 and y > 0 then
-                c := Integer (mem_row_bytes (1 - curr_row)((x - 1) * bytes_to_unfilter + j));
+                c := Integer (mem_row_bytes (1 - curr_row)((x - pixels_per_byte) * bytes_to_unfilter + j));
               else
                 c := 0;
               end if;
@@ -260,7 +265,9 @@ package body GID.Decoding_PNG is
               u (u'First + j) := f (i) + U8 (pr);
               j := j + 1;
             end loop;
+
         end case;
+
         j := 0;
         for i in u'Range loop
           mem_row_bytes (curr_row)(x * bytes_to_unfilter + j) := u (i);

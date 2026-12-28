@@ -14,12 +14,10 @@ gprbuild -P gid -XGID_Build_Mode=Fast_but_checked to_png
 copy /b test\to_png.exe test\tpfc.exe
 
 echo.
-echo **** Everything - Fast_unchecked ... tbfu.exe, tpfu.exe
+echo **** Everything - Fast_unchecked ... tpfu.exe
 del test\to_png.exe
-del test\to_bmp.exe
 gprbuild -P gid -XGID_Build_Mode=Fast_unchecked
 copy /b test\to_png.exe test\tpfu.exe
-copy /b test\to_bmp.exe test\tbfu.exe
 
 echo.
 echo **** Smallest ... mini.exe
