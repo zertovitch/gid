@@ -482,6 +482,8 @@ package body GID.Headers is
     ch : Chunk_Header;
     n, dummy : U32;
     b, color_type : U8;
+    p : Natural_32 := 0;
+    f : Positive_32 := 1;
 
     procedure Read_Palette is
     begin
@@ -500,6 +502,8 @@ package body GID.Headers is
             Color_tables.Load_palette (image);
             Big_endian_buffered (image.buffer, dummy); -- Chunk's CRC
             exit;
+          when acTL =>
+            Animation_Control_Chunk (image, f, p);
           when others =>
             --  Skip chunk data and CRC
             for i in 1 .. ch.length + 4 loop
@@ -612,7 +616,9 @@ package body GID.Headers is
        x_offset     => 0,
        y_offset     => 0,
        dispose_op   => PNG_Defs.APNG_DISPOSE_OP_NONE,
-       blend_op     => PNG_Defs.APNG_BLEND_OP_SOURCE);
+       blend_op     => PNG_Defs.APNG_BLEND_OP_SOURCE,
+       num_frames   => f,
+       num_plays    => p);
   end Load_PNG_Header;
 
   --------------------------------
