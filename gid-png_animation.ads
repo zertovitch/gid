@@ -1,6 +1,6 @@
 package GID.PNG_Animation is
 
-  -- All operations will raise 'unsupported_operation' if the image format is not PNG
+  --  All operations will raise 'unsupported_operation' if the image format is not PNG
 
   function Number_Of_Frames (image : Image_Descriptor) return Positive;
 

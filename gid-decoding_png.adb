@@ -102,20 +102,23 @@ package body GID.Decoding_PNG is
   procedure Animation_Control_Chunk (image  : in out Image_Descriptor;
                                      frames : out Positive_32;
                                      plays  : out Natural_32) is
-    n : U32;
+    f, p : U32;
   begin
-    Big_endian (image.buffer, n); --frames
-    if n = 0 then
-      raise error_in_image_data with "PNG frames is zero";
-    elsif n > U32 (Positive_32'Last) then
-      raise error_in_image_data with "PNG frames too large:" & U32'Image (n);
+
+    Big_Endian (image.buffer, f);
+    if f = 0 then
+      raise error_in_image_data with "PNG number of frames is zero";
+    elsif f > U32 (Positive_32'Last) then
+      raise error_in_image_data with "PNG number of frames is too large:" & f'Image;
     end if;
-    frames := Positive_32 (n);
-    Big_endian (image.buffer, n);  --plays
-    if n > U32 (Natural_32'Last) then
-      raise error_in_image_data with "PNG frames too large:" & U32'Image (n);
+    frames := Positive_32 (f);
+
+    Big_Endian (image.buffer, p);
+    if p > U32 (Natural_32'Last) then
+      raise error_in_image_data with "PNG number of plays is too large:" & p'Image;
     end if;
-    plays := Natural_32 (n);
+    plays := Natural_32 (p);
+
   end Animation_Control_Chunk;
 
   ----------

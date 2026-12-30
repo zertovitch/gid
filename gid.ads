@@ -232,8 +232,8 @@ package GID is
   --  Information about this package - e.g. for an "about" box  --
   ----------------------------------------------------------------
 
-  version   : constant String := "016, preview 3";
-  reference : constant String := "28-Dec-2026";
+  version   : constant String := "016, preview 4";
+  reference : constant String := "30-Dec-2026";
   --  Hopefully the latest version can be acquired from one of those URLs:
   web       : constant String := "http://gen-img-dec.sf.net/";
   web2      : constant String := "https://sourceforge.net/projects/gen-img-dec/";
@@ -373,12 +373,12 @@ private
     --  APNG stuff:
     frame_width  : Positive_32;
     frame_height : Positive_32;
-    num_frames   : Positive_32 := 1;
-    x_offset     : Natural_32;
-    y_offset     : Natural_32;
-    num_plays    : Natural_32 := 0;
-    dispose_op   : PNG_Defs.Dispose_Op_Type;
-    blend_op     : PNG_Defs.Blend_Op_Type;
+    num_frames   : Positive_32              := 1;
+    x_offset     : Natural_32               := 0;
+    y_offset     : Natural_32               := 0;
+    num_plays    : Natural_32               := 0;
+    dispose_op   : PNG_Defs.Dispose_Op_Type := PNG_Defs.APNG_DISPOSE_OP_NONE;
+    blend_op     : PNG_Defs.Blend_Op_Type   := PNG_Defs.APNG_BLEND_OP_SOURCE;
   end record;
 
   type Endianess_Type is (little, big);  --  For TIFF images

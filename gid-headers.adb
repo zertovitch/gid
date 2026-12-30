@@ -482,7 +482,7 @@ package body GID.Headers is
     ch : Chunk_Header;
     n, dummy : U32;
     b, color_type : U8;
-    p : Natural_32 := 0;
+    p : Natural_32  := 0;
     f : Positive_32 := 1;
 
     procedure Read_Palette is
@@ -613,12 +613,9 @@ package body GID.Headers is
     image.PNG_stuff :=
       (frame_width  => image.width,
        frame_height => image.height,
-       x_offset     => 0,
-       y_offset     => 0,
-       dispose_op   => PNG_Defs.APNG_DISPOSE_OP_NONE,
-       blend_op     => PNG_Defs.APNG_BLEND_OP_SOURCE,
        num_frames   => f,
-       num_plays    => p);
+       num_plays    => p,
+       others       => <>);
   end Load_PNG_Header;
 
   --------------------------------
@@ -763,10 +760,7 @@ package body GID.Headers is
       image.PNG_stuff :=  --  Frames are delivered fully composed
         (frame_width  => image.width,
          frame_height => image.height,
-         x_offset     => 0,
-         y_offset     => 0,
-         dispose_op   => PNG_Defs.APNG_DISPOSE_OP_NONE,
-         blend_op     => PNG_Defs.APNG_BLEND_OP_SOURCE);
+         others       => <>);
     elsif id = "VP8L" then
       U8'Read (image.stream, b);
       if b /= 16#2F# then
