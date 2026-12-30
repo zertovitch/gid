@@ -68,6 +68,10 @@ private package GID.Decoding_PNG is
   procedure Read_Chunk_Header
     (image : in out Image_Descriptor; ch : out Chunk_Header);
 
+  procedure Animation_Control_Chunk (image  : in out Image_Descriptor;
+                                     frames : out Positive_32;
+                                     plays  : out Natural_32);
+
   --------------------
   -- Image decoding --
   --------------------

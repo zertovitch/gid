@@ -75,7 +75,8 @@ package GID is
   known_but_unsupported_image_format,
   unsupported_image_subformat,
   error_in_image_data,
-  invalid_primary_color_range : exception;
+  invalid_primary_color_range,
+  unsupported_operation : exception;
 
   ----------------------------------------------------------------------
   -- 2) If needed, use dimensions to prepare the retrieval of the     --
@@ -176,6 +177,9 @@ package GID is
      --
      --    The return value is 0.0 if there is no next frame;
      --    this includes the case of single-image data or formats.
+     --
+     --    Often the number of frames may not be known until AFTER
+     --    the first frame is read!
 
   ---------------------------------------------------------------------
   --  Some informations about the image, not necessary for decoding  --
@@ -369,8 +373,10 @@ private
     --  APNG stuff:
     frame_width  : Positive_32;
     frame_height : Positive_32;
+    num_frames   : Positive_32 := 1;
     x_offset     : Natural_32;
     y_offset     : Natural_32;
+    num_plays    : Natural_32 := 0;
     dispose_op   : PNG_Defs.Dispose_Op_Type;
     blend_op     : PNG_Defs.Blend_Op_Type;
   end record;
