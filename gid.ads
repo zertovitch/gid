@@ -373,9 +373,9 @@ private
     --  APNG stuff:
     frame_width  : Positive_32;
     frame_height : Positive_32;
-    num_frames   : Positive_32              := 1;
     x_offset     : Natural_32               := 0;
     y_offset     : Natural_32               := 0;
+    num_frames   : Positive_32              := 1;
     num_plays    : Natural_32               := 0;
     dispose_op   : PNG_Defs.Dispose_Op_Type := PNG_Defs.APNG_DISPOSE_OP_NONE;
     blend_op     : PNG_Defs.Blend_Op_Type   := PNG_Defs.APNG_BLEND_OP_SOURCE;
