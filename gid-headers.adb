@@ -49,10 +49,15 @@ package body GID.Headers is
     Dispose (image.palette);
     image.next_frame := 0.0;
     image.display_orientation := Unchanged;
-    --
+
     Character'Read (image.stream, c);
     image.first_byte := Character'Pos (c);
+
+    --  Many formats begin with a human-readable signature, like
+    --  "BMP", "GIF", "qoi", "RIFF". Some don't...
+    --
     case c is
+
       when 'B' =>
         Character'Read (image.stream, c);
         if c = 'M' then
@@ -60,6 +65,7 @@ package body GID.Headers is
           image.format := BMP;
           return;
         end if;
+
       when 'S' =>
         String'Read (image.stream, FITS_challenge);
         if FITS_challenge = "IMPLE"  then
@@ -67,6 +73,7 @@ package body GID.Headers is
           image.format := FITS;
           return;
         end if;
+
       when 'G' =>
         String'Read (image.stream, GIF_challenge);
         if GIF_challenge = "IF87a" or GIF_challenge = "IF89a" then
@@ -74,6 +81,7 @@ package body GID.Headers is
           image.format := GIF;
           return;
         end if;
+
       when 'I' | 'M' =>
         String'Read (image.stream, TIFF_challenge);
         if c = TIFF_challenge (1) then
@@ -92,6 +100,7 @@ package body GID.Headers is
             return;
           end if;
         end if;
+
       when Character'Val (16#FF#) =>
         Character'Read (image.stream, c);
         if c = Character'Val (16#D8#) then
@@ -100,6 +109,7 @@ package body GID.Headers is
           image.format := JPEG;
           return;
         end if;
+
       when Character'Val (16#89#) =>
         String'Read (image.stream, PNG_challenge);
         if PNG_challenge = PNG_signature  then
@@ -107,6 +117,7 @@ package body GID.Headers is
           image.format := PNG;
           return;
         end if;
+
       when 'P' =>
         Character'Read (image.stream, PNM_challenge);
         if PNM_challenge in '1' .. '6' then
@@ -115,6 +126,7 @@ package body GID.Headers is
           image.subformat_id := Integer'Value ((1 => PNM_challenge));
           return;
         end if;
+
       when 'q' =>
         String'Read (image.stream, QOI_challenge);
         if QOI_challenge = QOI_signature then
@@ -122,12 +134,14 @@ package body GID.Headers is
           image.RLE_encoded := True;
           return;
         end if;
+
       when 'R' =>
         String'Read (image.stream, RIFF_challenge);
         if RIFF_challenge = RIFF_signature then
           image.format := RIFF;
           return;
         end if;
+
       when ASCII.NUL =>
         --  Either an ISO base media file (AVIF, ...), which begins with the
         --  size of the "ftyp" box, or a TGA image without image ID.
@@ -155,6 +169,7 @@ package body GID.Headers is
           image.format := TGA;
           return;
         end if;
+
       when others =>
         if try_tga then
           image.detailed_format := To_Bounded_String ("TGA");
@@ -163,8 +178,11 @@ package body GID.Headers is
         else
           raise unknown_image_format;
         end if;
+
     end case;
+
     raise unknown_image_format;
+
   end Load_Signature;
 
   --  Define reading of unsigned numbers from a byte stream
@@ -365,14 +383,14 @@ package body GID.Headers is
       --  Is property number idx associated with the primary item?
       function Is_Primary_Property (idx : Positive) return Boolean is
         p : Natural := ipma_first;
-        version, id_size, index_size : Natural;
+        prop_version, id_size, index_size : Natural;
         entries, item, count, value : U32;
       begin
         if p = 0 or else ipma_last < p + 7 then
           Corrupt;
         end if;
-        version := Natural (Number (p, 1));
-        id_size := (if version = 0 then 2 else 4);
+        prop_version := Natural (Number (p, 1));
+        id_size := (if prop_version = 0 then 2 else 4);
         index_size := (if (Number (p + 3, 1) and 1) = 0 then 1 else 2);
         entries := Number (p + 4, 4);
         p := p + 8;
