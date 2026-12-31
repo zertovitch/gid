@@ -85,6 +85,7 @@ package body GID is
     Headers.Load_Signature (image, try_tga);
     --
     case image.format is
+      when AVIF => Headers.Load_AVIF_Header (image);
       when BMP  => Headers.Load_BMP_Header  (image);
       when FITS => Headers.Load_FITS_Header (image);
       when GIF  => Headers.Load_GIF_Header  (image);

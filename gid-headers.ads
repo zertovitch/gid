@@ -19,6 +19,7 @@ private package GID.Headers is
   --  Loading of various format's headers (past signature)
   --
 
+  procedure Load_AVIF_Header (image : in out Image_Descriptor);
   procedure Load_BMP_Header  (image : in out Image_Descriptor);
   procedure Load_FITS_Header (image : in out Image_Descriptor);
   procedure Load_GIF_Header  (image : in out Image_Descriptor);

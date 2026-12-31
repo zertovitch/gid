@@ -186,7 +186,7 @@ package GID is
   ---------------------------------------------------------------------
 
   type Image_Format_Type is
-    (BMP, FITS, GIF, JPEG, PNG, PNM, QOI, RIFF, TGA, TIFF);
+    (AVIF, BMP, FITS, GIF, JPEG, PNG, PNM, QOI, RIFF, TGA, TIFF);
   --  NB: RIFF is a container for the WebP format.
 
   function Format (image : Image_Descriptor) return Image_Format_Type;
@@ -417,6 +417,7 @@ private
     greyscale           : Boolean := False;
     progressive         : Boolean := False;  --  JPEG, PNG; for GIF: per frame
     endianess           : Endianess_Type;    --  TIFF
+    TGA_ahead           : Byte_Array (1 .. 2);  --  TGA bytes read with the signature
     JPEG_stuff          : JPEG_Stuff_Type;
     stream              : Stream_Access;
     buffer              : Input_Buffer;

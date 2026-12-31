@@ -39,6 +39,9 @@ package body GID.Headers is
     RIFF_signature : constant String := "IFF";
     TIFF_challenge : String (1 .. 3);  --  without the initial
     TIFF_signature : String (1 .. 2);
+    AVIF_challenge : String (1 .. 4);
+    size_low       : U8;
+    brand          : String (1 .. 4);
     procedure Dispose is
       new Ada.Unchecked_Deallocation (Color_Table, p_Color_Table);
   begin
@@ -123,6 +126,33 @@ package body GID.Headers is
         String'Read (image.stream, RIFF_challenge);
         if RIFF_challenge = RIFF_signature then
           image.format := RIFF;
+          return;
+        end if;
+      when ASCII.NUL =>
+        --  Either an ISO base media file (AVIF, ...), which begins with the
+        --  size of the "ftyp" box, or a TGA image without image ID.
+        U8'Read (image.stream, image.TGA_ahead (1));  --  TGA: color map type
+        U8'Read (image.stream, image.TGA_ahead (2));  --  TGA: image type
+        if image.TGA_ahead = (0, 0) then
+          --  Not a loadable TGA image (image type 0 means "no image data").
+          U8'Read (image.stream, size_low);
+          String'Read (image.stream, AVIF_challenge);
+          if AVIF_challenge = "ftyp" and size_low >= 16 then
+            String'Read (image.stream, brand);
+            if brand = "avif" or brand = "avis" then
+              image.detailed_format := To_Bounded_String
+                (if brand = "avif" then "AVIF" else "AVIF, animated");
+              image.format := AVIF;
+              --  Skip the rest of the "ftyp" box.
+              for i in 13 .. Natural (size_low) loop
+                U8'Read (image.stream, size_low);
+              end loop;
+              return;
+            end if;
+          end if;
+        elsif try_tga then
+          image.detailed_format := To_Bounded_String ("TGA");
+          image.format := TGA;
           return;
         end if;
       when others =>
@@ -244,6 +274,210 @@ package body GID.Headers is
   ----------------------------------------------------------
   -- Loading of various format's headers (past signature) --
   ----------------------------------------------------------
+
+  -----------------
+  -- AVIF header --
+  -----------------
+
+  --  AVIF: AV1 image in an ISO base media file (ISO/IEC 14496-12 and 23008-12).
+  --  Only the header is read; the AV1 data is not decoded.
+
+  procedure Load_AVIF_Header (image : in out Image_Descriptor) is
+    max_meta_size : constant := 2**20;
+    size : U32;
+    id : String (1 .. 4);
+    dummy : U8;
+
+    procedure Parse_Meta (length : Positive) is
+      meta : array (1 .. length) of U8;
+      primary : U32 := 0;
+      ipco_first, ipco_last, ipma_first, ipma_last : Natural := 0;
+      depth : Natural := 0;
+      channels : Natural := 3;
+      found_size : Boolean := False;
+
+      procedure Corrupt is
+      begin
+        raise error_in_image_data with "AVIF: corrupt header";
+      end Corrupt;
+
+      --  Big-endian number of n bytes at position p.
+      function Number (p, n : Natural) return U32 is
+        r : U32 := 0;
+      begin
+        if p + n - 1 > length then
+          Corrupt;
+        end if;
+        for i in p .. p + n - 1 loop
+          r := r * 256 + U32 (meta (i));
+        end loop;
+        return r;
+      end Number;
+
+      function Tag (p : Natural) return String is
+        (Character'Val (Number (p, 1)) & Character'Val (Number (p + 1, 1)) &
+         Character'Val (Number (p + 2, 1)) & Character'Val (Number (p + 3, 1)));
+
+      --  Visit the boxes located in meta (first .. last).
+      generic
+        with procedure Visit (name : String; first, last : Natural);
+      procedure Traverse (first, last : Natural);
+
+      procedure Traverse (first, last : Natural) is
+        p : Natural := first;
+        s : U32;
+      begin
+        while p + 7 <= last loop
+          s := Number (p, 4);
+          if s < 8 or else s > U32 (last - p + 1) then
+            Corrupt;
+          end if;
+          Visit (Tag (p + 4), p + 8, p + Natural (s) - 1);
+          p := p + Natural (s);
+        end loop;
+      end Traverse;
+
+      procedure Visit_Iprp (name : String; first, last : Natural) is
+      begin
+        if name = "ipco" then
+          ipco_first := first;
+          ipco_last  := last;
+        elsif name = "ipma" and then ipma_first = 0 then
+          ipma_first := first;
+          ipma_last  := last;
+        end if;
+      end Visit_Iprp;
+
+      procedure Traverse_Iprp is new Traverse (Visit_Iprp);
+
+      procedure Visit_Meta (name : String; first, last : Natural) is
+      begin
+        if name = "pitm" then
+          --  Version 0: 16-bit item ID; else 32-bit.
+          primary := Number (first + 4, (if Number (first, 1) = 0 then 2 else 4));
+        elsif name = "iprp" then
+          Traverse_Iprp (first, last);
+        end if;
+      end Visit_Meta;
+
+      procedure Traverse_Meta is new Traverse (Visit_Meta);
+
+      --  Is property number idx associated with the primary item?
+      function Is_Primary_Property (idx : Positive) return Boolean is
+        p : Natural := ipma_first;
+        version, id_size, index_size : Natural;
+        entries, item, count, value : U32;
+      begin
+        if p = 0 or else ipma_last < p + 7 then
+          Corrupt;
+        end if;
+        version := Natural (Number (p, 1));
+        id_size := (if version = 0 then 2 else 4);
+        index_size := (if (Number (p + 3, 1) and 1) = 0 then 1 else 2);
+        entries := Number (p + 4, 4);
+        p := p + 8;
+        for e in 1 .. entries loop
+          item  := Number (p, id_size);
+          count := Number (p + id_size, 1);
+          p := p + id_size + 1;
+          for a in 1 .. count loop
+            value := Number (p, index_size);
+            --  The top bit is the "essential" flag.
+            if item = primary and then
+              (value and (if index_size = 1 then 16#7F# else 16#7FFF#)) = U32 (idx)
+            then
+              return True;
+            end if;
+            p := p + index_size;
+          end loop;
+        end loop;
+        return False;
+      end Is_Primary_Property;
+
+      property : Natural := 0;
+
+      procedure Visit_Property (name : String; first, last : Natural) is
+        alpha_urn : constant String := "urn:mpeg:mpegB:cicp:systems:auxiliary:alpha";
+        flags : U32;
+      begin
+        property := property + 1;
+        --  The alpha plane is a separate, auxiliary item.
+        if name = "auxC" and then last - first >= 3 + alpha_urn'Length then
+          if (for all i in alpha_urn'Range =>
+                Number (first + 4 + i - alpha_urn'First, 1) = Character'Pos (alpha_urn (i)))
+          then
+            image.transparency := True;
+          end if;
+        end if;
+        if not Is_Primary_Property (property) then
+          return;
+        end if;
+        if name = "ispe" then
+          declare
+            w : constant U32 := Number (first + 4, 4);
+            h : constant U32 := Number (first + 8, 4);
+          begin
+            if w = 0 or h = 0 or w > 2**30 or h > 2**30 then
+              Corrupt;
+            end if;
+            image.width  := Positive_32 (w);
+            image.height := Positive_32 (h);
+            found_size := True;
+          end;
+        elsif name = "pixi" then
+          channels := Natural (Number (first + 4, 1));
+          depth := Natural (Number (first + 5, 1));
+        elsif name = "av1C" then
+          flags := Number (first + 2, 1);
+          depth := (if (flags and 16#40#) = 0 then 8
+                    elsif (flags and 16#20#) = 0 then 10
+                    else 12);
+          channels := (if (flags and 16#10#) = 0 then 3 else 1);
+        end if;
+      end Visit_Property;
+
+      procedure Traverse_Properties is new Traverse (Visit_Property);
+
+    begin
+      for b of meta loop
+        U8'Read (image.stream, b);
+      end loop;
+      Traverse_Meta (5, length);  --  Skip the version and flags of "meta"
+      if ipco_first > 0 then
+        Traverse_Properties (ipco_first, ipco_last);
+      end if;
+      if not found_size or depth = 0 or channels = 0 or channels > 4 or depth > 16 then
+        raise error_in_image_data with "AVIF: missing image properties";
+      end if;
+      image.greyscale := channels = 1;
+      image.bits_per_pixel := depth * (channels + Boolean'Pos (image.transparency));
+    end Parse_Meta;
+
+  begin
+    image.transparency := False;
+    --  Look for the "meta" box, skipping the other ones.
+    loop
+      Read_any_endian (image.stream, size, big);
+      String'Read (image.stream, id);
+      --  Sizes 0 (up to end of file) and 1 (64-bit size) are not supported.
+      if size < 8 then
+        raise unsupported_image_subformat with "AVIF: unsupported box size";
+      end if;
+      exit when id = "meta";
+      for i in 1 .. size - 8 loop
+        U8'Read (image.stream, dummy);
+      end loop;
+    end loop;
+    if size < 12 or size - 8 > max_meta_size then
+      raise error_in_image_data with "AVIF: invalid size of the meta box";
+    end if;
+    Parse_Meta (Positive (size - 8));
+    raise known_but_unsupported_image_format with
+      "AVIF image decoding is not supported. Info: width =" &
+      Positive_32'Image (image.width) & ", height =" &
+      Positive_32'Image (image.height) & ", bits per pixel =" &
+      Positive'Image (image.bits_per_pixel);
+  end Load_AVIF_Header;
 
   ----------------
   -- BMP header --
@@ -834,8 +1068,14 @@ package body GID.Headers is
   begin
     --  Read the header
     image_ID_length := image.first_byte;
-    U8'Read (image.stream, color_map_type);
-    U8'Read (image.stream, image_type);
+    if image.first_byte = 0 then
+      --  Already read while checking the signature.
+      color_map_type := image.TGA_ahead (1);
+      image_type     := image.TGA_ahead (2);
+    else
+      U8'Read (image.stream, color_map_type);
+      U8'Read (image.stream, image_type);
+    end if;
     --   Color Map Specification - Field 4
     Read_Intel (image.stream, first_entry_index);
     Read_Intel (image.stream, color_map_length);
